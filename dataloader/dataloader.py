@@ -450,34 +450,46 @@ class DataSplits:
           
         if self.oversample_ratio != 0:
             pregnancies = train_df.group_by("CPR_CHILD").agg((pl.col("GA").min() // 7 < max(self.cutoffs)).alias("positive"))
+        
             positives = pregnancies.filter(pl.col("positive"))
             negatives = pregnancies.filter(~pl.col("positive"))
-            
+        
             n_pos = len(positives)
             n_neg = len(negatives)
-            
-            if n_pos == n_neg:
-                if n_pos == 0 or n_neg == 0:
-                    raise Exception(f"Dataset contains {n_neg} negative and {n_pos} samples")
-                else:
-                    train_df = pl.concat([negatives, positives]) 
-            else:
+        
+            if n_pos == 0 or n_neg == 0:
+                raise Exception(f"Dataset contains {n_neg} negative and {n_pos} positive pregnancies")
+        
+            if n_pos != n_neg:
                 if n_neg > n_pos:
-                    if self.oversample_ratio == 'sqrt':
-                        n_target = int(np.sqrt(n_neg*n_pos))
-                    else:
-                        n_target = int(len(negatives) * self.oversample_ratio)
-                    extra = positives.sample(n=max(0, n_target - n_pos), with_replacement=True)
-                elif n_pos > n_neg:
-                    if self.oversample_ratio == 'sqrt':
-                        n_target = int(np.sqrt(n_neg*n_pos))
-                    else:
-                        n_target = int(len(positives) * self.oversample_ratio)
-                    extra = negatives.sample(n=max(0, n_target - n_neg), with_replacement=True)
-                
-                sampled_ids = pl.concat([pregnancies.select("CPR_CHILD"), extra.select("CPR_CHILD")])
-                
-                train_df = sampled_ids.join(train_df, on="CPR_CHILD", how="left")
+                    minority = positives
+                    n_minority = n_pos
+                    n_majority = n_neg
+                else:
+                    minority = negatives
+                    n_minority = n_neg
+                    n_majority = n_pos
+        
+                if self.oversample_ratio == 'sqrt':
+                    n_target = int(np.sqrt(n_majority * n_minority))
+                else:
+                    n_target = int(n_majority * self.oversample_ratio)
+        
+                extra = minority.select("CPR_CHILD").sample(n=max(0, n_target - n_minority), with_replacement=True)
+        
+                # Give every sampled pregnancy a unique index
+                extra = extra.with_row_index("_idx")
+        
+                # Duplicate all images belonging to each sampled pregnancy
+                extra_df = extra.join(train_df, on="CPR_CHILD", how="left")
+        
+                # Assign a new CPR_CHILD to each duplicated pregnancy
+                extra_df = extra_df.with_columns(pl.concat_str([pl.col("CPR_CHILD").cast(pl.String),
+                                                                pl.lit("_"),
+                                                                pl.col("_idx").cast(pl.String)]).alias("CPR_CHILD")).drop("_idx")
+        
+                # Keep original pregnancies and append duplicates
+                train_df = pl.concat([train_df, extra_df])
 
         if (cfg.data.batch_size % 4) != 0:
             print(f"Batch size not divisible by 4. Changing it from {cfg.data.batch_size} to {cfg.data.batch_size - (cfg.data.batch_size % 4)}")
