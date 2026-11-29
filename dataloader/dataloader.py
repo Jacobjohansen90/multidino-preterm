@@ -449,7 +449,7 @@ class DataSplits:
                 norm_dict[var_name] = train_df.select(pl.mean_horizontal([pl.col(k) for k in key])).to_series().mean()
           
         if self.oversample_ratio != 0:
-            pregnancies = train_df.group_by("CPR_CHILD").agg((pl.col("GA").min() // 7 < max(self.cutoffs)).alias("positive"))
+            pregnancies = train_df.group_by(self.unique_column).agg((pl.col("GA").min() // 7 < max(self.cutoffs)).alias("positive"))
         
             positives = pregnancies.filter(pl.col("positive"))
             negatives = pregnancies.filter(~pl.col("positive"))
@@ -475,18 +475,18 @@ class DataSplits:
                 else:
                     n_target = int(n_majority * self.oversample_ratio)
         
-                extra = minority.select("CPR_CHILD").sample(n=max(0, n_target - n_minority), with_replacement=True)
+                extra = minority.select(self.unique_column).sample(n=max(0, n_target - n_minority), with_replacement=True)
         
                 # Give every sampled pregnancy a unique index
                 extra = extra.with_row_index("_idx")
         
                 # Duplicate all images belonging to each sampled pregnancy
-                extra_df = extra.join(train_df, on="CPR_CHILD", how="left")
+                extra_df = extra.join(train_df, on=self.unique_column, how="left")
         
                 # Assign a new CPR_CHILD to each duplicated pregnancy
-                extra_df = extra_df.with_columns(pl.concat_str([pl.col("CPR_CHILD").cast(pl.String),
+                extra_df = extra_df.with_columns(pl.concat_str([pl.col(self.unique_column).cast(pl.String),
                                                                 pl.lit("_"),
-                                                                pl.col("_idx").cast(pl.String)]).alias("CPR_CHILD")).drop("_idx")
+                                                                pl.col("_idx").cast(pl.String)]).alias(self.unique_column)).drop("_idx")
         
                 # Keep original pregnancies and append duplicates
                 train_df = pl.concat([train_df, extra_df])
