@@ -13,11 +13,11 @@ from torch.optim.lr_scheduler import LambdaLR
 def get_optimizer(model, cfg):
     if cfg.optimizer.type == "AdamW":
         optim = torch.optim.AdamW(decay_lr(model,
-                                   head_lr=cfg.optimizer.lr,       
-                                   backbone_lr=cfg.optimizer.backbone_lr,
-                                   lr_decay=cfg.optimizer.lr_decay,
-                                   weight_decay=cfg.optimizer.weight_decay),
-                          lr=cfg.optimizer.head_lr,
+                                           head_lr=cfg.optimizer.lr,       
+                                           backbone_lr=cfg.optimizer.backbone_lr,
+                                           lr_decay=cfg.optimizer.lr_decay,
+                                           weight_decay=cfg.optimizer.weight_decay),
+                          lr=cfg.optimizer.lr,
                           betas=cfg.optimizer.adamw_params[0:2],
                           eps=cfg.optimizer.adamw_params[2])
 
