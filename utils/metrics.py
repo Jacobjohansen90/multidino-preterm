@@ -320,7 +320,7 @@ class Metrics():
             labels = torch.tensor(df['labels'].to_numpy(), dtype=torch.int32)
         else:
             labels = torch.tensor(df['labels'].to_numpy(), dtype=torch.float32)
-        if name == ['AUC', 'SensAtSpec']:
+        if name in ['AUC', 'SensAtSpec']:
             preds = df['preds_normalized']
         elif name in ['Sensitivity', 'Specificity']:
             preds = df['preds_binary']

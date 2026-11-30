@@ -108,6 +108,7 @@ class BirthModel(nn.Module):
             model.cls_token.requires_grad = True
             model.pos_embed.requires_grad = True
             model.register_tokens.requires_grad = True
-
+            for p in model.patch_embed.parameters(): 
+                p.requires_grad = True
 
     

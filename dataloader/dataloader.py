@@ -62,7 +62,7 @@ class PreTermDataset(Dataset):
                                          A.GaussNoise(std_range=(0.05, 0.2), p=0.15),
                                          #A.GridDistortion(num_steps=5, distort_limit=(-0.3, 0.3), p=0.5),
                                          A.HorizontalFlip(p=0.5),
-                                         A.VerticalFlip(p=0.5),
+                                         #A.VerticalFlip(p=0.5),
                                          A.ToGray(p=1.0, num_output_channels=1),
                                          A.Normalize(mean=self.norm_mean, std=self.norm_std),
                                          A.ToTensorV2()])

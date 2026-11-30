@@ -13,12 +13,13 @@ from torch.optim.lr_scheduler import LambdaLR
 def get_optimizer(model, cfg):
     if cfg.optimizer.type == "AdamW":
         optim = torch.optim.AdamW(decay_lr(model,
-                                           base_lr=cfg.optimizer.lr2,
-                                           lr_decay=cfg.optimizer.lr_decay,
-                                           weight_decay=cfg.optimizer.weight_decay), 
-                                  lr=cfg.optimizer.lr2,
-                                  betas=cfg.optimizer.adamw_params[0:2],
-                                  eps=cfg.optimizer.adamw_params[2])
+                                   head_lr=cfg.optimizer.lr,       
+                                   backbone_lr=cfg.optimizer.backbone_lr,
+                                   lr_decay=cfg.optimizer.lr_decay,
+                                   weight_decay=cfg.optimizer.weight_decay),
+                          lr=cfg.optimizer.head_lr,
+                          betas=cfg.optimizer.adamw_params[0:2],
+                          eps=cfg.optimizer.adamw_params[2])
 
     elif cfg.optimizer.type == "Muon":
         optim = torch.optim.Muon(model.parameters(),
@@ -31,57 +32,56 @@ def get_optimizer(model, cfg):
     return optim
 
 def get_cosine_schedule_with_warmup(optimizer, cfg):
-    n_warmup_steps = cfg.scheduler.num_warmup_steps
-    vit_frozen = cfg.training.vit_frozen_until
-    num_cycles = cfg.scheduler.num_cycles 
+    frozen = cfg.training.vit_frozen_until
+    warm = cfg.scheduler.num_warmup_steps             
+    head_warm = 5   
     epochs = cfg.training.epochs
-    lr1 = cfg.optimizer.lr1
-    lr2 = cfg.optimizer.lr2
-    
+    cycles = cfg.scheduler.num_cycles                 
+    floor = getattr(cfg.scheduler, 'head_min_factor', 0.0)  
 
-    def lr_lambda(current_step):
-        if current_step < vit_frozen:
-            t = current_step / max(1, vit_frozen)
-            alpha = 0.5 * (1 - math.cos(math.pi * t))
-            lr = lr1 + (lr2 - lr1) * alpha
-            return lr / lr2
-        elif current_step < vit_frozen + n_warmup_steps:
-            t = (current_step - vit_frozen) / max(1, n_warmup_steps)
-            return t
-        else:
-            t = (current_step - vit_frozen - n_warmup_steps) / (epochs - vit_frozen - n_warmup_steps)
-            t = min(max(t, 0.0), 1.0)
-            return 0.5 * (1 + math.cos(math.pi * num_cycles * t))
-    return LambdaLR(optimizer, lr_lambda)
+    def cosine(t):
+        t = min(max(t, 0.0), 1.0)
+        return 0.5 * (1 + math.cos(math.pi * cycles * t))
 
-def get_layer_id(name, n_layers):
-    name = '.'.join(name.split('.')[1:])
-    if name.startswith("patch_embed"):
+    def head_lambda(e):                               
+        if e < head_warm:
+            return (e + 1) / max(1, head_warm)
+        t = (e - head_warm) / max(1, epochs - head_warm)
+        return floor + (1 - floor) * cosine(t)
+
+    def bb_lambda(e):
+        if e < frozen:
+            return 0.0                                
+        if e < frozen + warm:
+            return (e - frozen + 1) / max(1, warm)    
+        t = (e - frozen - warm) / max(1, epochs - frozen - warm)
+        return cosine(t)
+
+    lambdas = [bb_lambda if g['is_backbone'] else head_lambda
+               for g in optimizer.param_groups]
+    return LambdaLR(optimizer, lambdas)
+
+def get_layer_id(sub_name, n_blocks):
+    """sub_name is relative to model.vit_model"""
+    if sub_name.startswith(('patch_embed', 'cls_token', 'pos_embed',
+                            'register_tokens', 'mask_token')):
         return 0
-
-    elif name.startswith("blocks"):
-        block_id = int(name.split(".")[1])
-        return block_id + 1
-
-    else:
-        return n_layers
+    if sub_name.startswith('blocks.'):
+        return int(sub_name.split('.')[1]) + 1
+    return n_blocks + 1                       # final norm
     
-def decay_lr(model, base_lr, lr_decay, weight_decay):
-    n_layers = len(model.vit_model.blocks) + 1  # blocks + patch embed´
-
-    param_groups = []
-
-    for name, param in model.named_parameters():
-        layer_id = get_layer_id(name, n_layers)
-        scale = lr_decay ** (n_layers - layer_id)
-
-        if param.ndim != 1 and name.endswith('weight'):
-            wd = weight_decay
+def decay_lr(model, head_lr, backbone_lr, lr_decay, weight_decay):
+    n_blocks = len(model.vit_model.blocks)
+    prefix = 'vit_model.'
+    groups = []
+    for name, p in model.named_parameters():
+        is_bb = name.startswith(prefix)
+        if is_bb:
+            lid = get_layer_id(name[len(prefix):], n_blocks)
+            lr = backbone_lr * lr_decay ** (n_blocks + 1 - lid)
         else:
-            wd = 0.0
-
-        param_groups.append({"params": [param],
-                             "lr": base_lr * scale,
-                             'weight_decay': wd})
-
-    return param_groups
+            lr = head_lr
+        wd = weight_decay if (p.ndim > 1 and name.endswith('weight')) else 0.0
+        groups.append({'params': [p], 'lr': lr, 'weight_decay': wd,
+                       'is_backbone': is_bb})
+    return groups

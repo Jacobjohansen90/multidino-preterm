@@ -53,7 +53,7 @@ class TaskLoss(torch.nn.Module):
                 if self.cutoff:
                     labels = (labels < self.cutoff).float()
                 
-            loss = (self.loss_fn(logits, labels)*dw)[mask].mean()*self.weight
+            loss = (self.loss_fn(logits, labels)*dw)[mask].sum()*self.weight
             
             return loss
 
@@ -90,6 +90,7 @@ class ModelLoss(torch.nn.Module):
         super().__init__()
         self.device = cfg.device.type
         self.create_losses(cfg) 
+        self.norm = cfg.data.batch_size / 4
         self.task_loss = {key: {'loss': [], 'count': []} for key in self.loss_fns.keys()}
         self.to(self.device)
         
@@ -168,7 +169,7 @@ class ModelLoss(torch.nn.Module):
             loss = loss + temp_loss
             self.task_loss[task]['loss'].append(temp_loss.item())
             self.task_loss[task]['count'].append(mask.sum().item())
-        return loss
+        return loss / self.norm
 
     
 
