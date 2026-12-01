@@ -9,8 +9,11 @@ from torch import nn
 import torch
 
 class PregnancyTransformer(nn.Module):
-    def __init__(self, embed_dim, num_heads=4, num_layers=1, dropout=0.2):
+    def __init__(self, embed_dim, num_heads=4, num_layers=1, dropout=0.2, 
+                 embedding_dropout=0.2, image_dropout=0.2):
         super().__init__()
+        self.embed_drop = nn.Dropout(embedding_dropout)
+        self.image_dropout = image_dropout
         
         # Learnable pregnancy token
         self.cls_token = nn.Parameter(torch.zeros(1, 1, embed_dim))
@@ -33,6 +36,10 @@ class PregnancyTransformer(nn.Module):
 
     def forward(self, features, pregnancy_indices):
         device = features.device
+      
+        #Dropout for features
+        features = self.embed_drop(features)
+        
         #Count total number of pregnancies
         n_pregnancies = pregnancy_indices.max().item() + 1
             
@@ -55,7 +62,15 @@ class PregnancyTransformer(nn.Module):
     
         # Create padding mask
         padding_mask = (torch.arange(max_images, device=device)[None, :] >= counts[:, None])
-    
+        
+        if self.training and self.image_dropout > 0:
+            scores = torch.rand(n_pregnancies, max_images, device=device)
+            scores[padding_mask] = 2.0
+            drop = (torch.rand_like(scores) < self.image_dropout) & ~padding_mask
+            keep = scores.argmin(dim=1)
+            drop[torch.arange(n_pregnancies, device=device), keep] = False
+            padding_mask = padding_mask | drop
+        
         # Add pregnancy token
         cls_token = self.cls_token.expand(n_pregnancies, -1, -1)
     
