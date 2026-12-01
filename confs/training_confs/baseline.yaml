@@ -79,7 +79,9 @@ model:
   self_attention:
     num_heads: 4
     num_layers: 1
-    dropout: 0.2    
+    dropout: 0.2
+    embed_dropout: 0.2
+    image_dropout: 0
 
   head:
     layer_dims: []

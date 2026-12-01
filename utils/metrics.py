@@ -26,10 +26,12 @@ class Metrics():
         
         self.keys = []
         self.dfs = {}
+        self.train_dfs = {}
         self.metric_fns = {}
         self.tracking_metrics = {}
         for task, task_cfgs in cfg.tasks.items():
             self.dfs[task] = {}
+            self.train_dfs[task] = {}
             self.metric_fns[task] = {}
             self.tracking_metrics[task] = {}
             for task_cfg in task_cfgs:
@@ -42,18 +44,20 @@ class Metrics():
                             var_temp = f'{var}_{cutoff}'
                             self.keys.append([task, var_temp, cutoff, task_cfg.metric_type])
                             self.dfs[task][var_temp] = []
+                            self.train_dfs[task][var_temp] = []
                             self.metric_fns[task][var_temp] = metric_fns[task_cfg.metric_type]
                             self.tracking_metrics[task][var_temp] = task_cfg.tracking_metric
 
                     else:
                         self.keys.append([task, var, None, task_cfg.metric_type])
                         self.dfs[task][var] = []
+                        self.train_dfs[task][var] = []
                         self.metric_fns[task][var] = metric_fns[task_cfg.metric_type]
                         self.tracking_metrics[task][var] = task_cfg.tracking_metric
               
         self.best_score = {}
         self.best_dfs = {}
-        self.metric_history = {}
+        self.metric_history = {'train': {}, 'val': {}}
         self.test_preds = {}
         self.val_preds = {}
         for task, var, *_ in self.keys:
@@ -61,7 +65,8 @@ class Metrics():
                                                          'threshold': None,
                                                          'epoch': -1}
             self.best_dfs.setdefault(task, {})[var] = None
-            self.metric_history.setdefault(task, {})[var] = []
+            for p in ('train', 'val'):
+                self.metric_history[p].setdefault(task, {})[var] = []
             self.test_preds.setdefault(task, {})[var] = []
             self.val_preds.setdefault(task, {})[var] = []
 
@@ -115,6 +120,25 @@ class Metrics():
             if df.height > 0:
                 self.dfs[task][var].append(df)
 
+
+    def update_train(self, outputs, data):
+        with torch.no_grad():
+            for task, var, cutoff, _ in self.keys:
+                mask = data['masks'][task][var].flatten().cpu().numpy().astype(bool)   # dummy pregnancy is False
+                if not mask.any():
+                    continue
+                labels = data['labels'][task][var]
+                if cutoff is not None:
+                    labels = labels < cutoff
+                df = pl.DataFrame({'CPR_CHILD': data['IDs'],
+                                   'preds': outputs[task][var]['preds'].detach().flatten().float().cpu().numpy(),
+                                   'labels': labels.flatten().cpu().numpy(),
+                                   'treatment': data['treatment'],
+                                   'fold': self.fold}).filter(mask)
+                if df.height > 0:
+                    self.train_dfs[task][var].append(df)
+
+
     def log_epoch(self, train_loss, val_loss):
         losses = {}
 
@@ -128,82 +152,87 @@ class Metrics():
         losses['val_loss'] = sum(value for key, value in losses.items() if key.startswith('val_loss_'))
         
         for task, var, cutoff, task_type in self.keys:
-            df = pl.concat(self.dfs[task][var])
             metrics = {}
-            preds = torch.tensor(df['preds'].to_numpy(), dtype=torch.float32)
-            if task_type == 'classification':
-                labels = torch.tensor(df['labels'].to_numpy(), dtype=torch.int32)
-            else:
-                labels = torch.tensor(df['labels'].to_numpy(), dtype=torch.float32)
- 
-            for name, metric in self.metric_fns[task][var].items():
-                metric.reset()
-                output = metric(preds, labels)
-                
-                if isinstance(output, tuple):
-                    metrics[name] = round(output[0].item(), 3)
-                    metrics[f"{name}_cutoff"] = round(output[1].item(), 3)
+            metrics_df = {}
+            for prefix, df in [('val', pl.concat(self.dfs[task][var])), ('train', pl.concat(self.train_dfs[task][var]))]:
+                metrics[prefix] = {}
+                preds = torch.tensor(df['preds'].to_numpy(), dtype=torch.float32)
+                if task_type == 'classification':
+                    labels = torch.tensor(df['labels'].to_numpy(), dtype=torch.int32)
                 else:
-                    metrics[name] = round(output.item(), 3)
-            
-            if metrics[self.tracking_metrics[task][var]] > self.best_score[task][var]['score']:
-                self.best_score[task][var]['score'] = metrics[self.tracking_metrics[task][var]]
-                if 'SensAtSpec' in metrics.keys():
-                    self.best_score[task][var]['threshold'] = metrics['SensAtSpec_cutoff']
-                self.best_score[task][var]['epoch'] = self.epoch
-                df = df.with_columns(pl.lit(self.best_score[task][var]['threshold']).alias('threshold'))
-                self.best_dfs[task][var] = df
+                    labels = torch.tensor(df['labels'].to_numpy(), dtype=torch.float32)
+     
+                for name, metric in self.metric_fns[task][var].items():
+                    metric.reset()
+                    output = metric(preds, labels)
+                    
+                    if isinstance(output, tuple):
+                        metrics[prefix][name] = round(output[0].item(), 3)
+                        metrics[prefix][f"{name}_cutoff"] = round(output[1].item(), 3)
+                    else:
+                        metrics[prefix][name] = round(output.item(), 3)
+                if prefix == 'val':
+                    if metrics[prefix][self.tracking_metrics[task][var]] > self.best_score[task][var]['score']:
+                        self.best_score[task][var]['score'] = metrics[prefix][self.tracking_metrics[task][var]]
+                        if 'SensAtSpec' in metrics[prefix].keys():
+                            self.best_score[task][var]['threshold'] = metrics[prefix]['SensAtSpec_cutoff']
+                        self.best_score[task][var]['epoch'] = self.epoch
+                        temp_df = df.with_columns(pl.lit(self.best_score[task][var]['threshold']).alias('threshold'))
+                        self.best_dfs[task][var] = temp_df
+                temp_losses = {k: v for k, v in losses.items() if k.startswith(f'{prefix}_loss')}
+                self.metric_history[prefix][task][var].append({'epoch': self.epoch,
+                                                               **temp_losses,
+                                                               **metrics[prefix]})
                 
-            self.metric_history[task][var].append({'epoch': self.epoch,
-                                                   **losses,
-                                                   **metrics})
-            metric_df = pl.DataFrame(self.metric_history[task][var])
-            metric_df.write_csv(self.metrics_path / f"metrics_{task}_{var}_fold_{self.fold}.csv")
-
+                metrics_df[prefix] = pl.DataFrame(self.metric_history[prefix][task][var])
+            metrics_df['val'].write_csv(self.metrics_path / f"metrics_{task}_{var}_fold_{self.fold}.csv")
+    
             self.dfs[task][var] = []
-            
-            self.plot_metrics(metric_df, task, var)
+            self.train_dfs[task][var] = []
+                
+            self.plot_metrics(metrics_df, task, var)
             
         self.epoch += 1
             
 
-    def plot_metrics(self, metric_df, task, var):
-        loss_cols = [col for col in metric_df.columns if 'loss' in col]
-        metric_cols = [col for col in metric_df.columns if col not in ['epoch'] + loss_cols]
-                       
-        linestyles = ['--', ':', '-.', (0, (5, 1, 1, 1)), (0, (3, 1, 1, 1))]
-        colors = plt.rcParams["axes.prop_cycle"].by_key()["color"][2:]
+    def plot_metrics(self, metrics_df, task, var):
+        val_df, train_df = metrics_df['val'], metrics_df['train']
+    
+        val_cols = val_df.columns
+        loss_cols = [c for c in val_cols if c.startswith('val_loss')]
+        metric_cols = [c for c in val_cols if c != 'epoch' and c not in loss_cols]
         
+        cmap = plt.get_cmap('tab20')
+        order = list(range(0, 20, 2)) + list(range(1, 20, 2))
+    
+        val_epochs = val_df['epoch'].to_numpy()
+        train_epochs = train_df['epoch'].to_numpy()
+    
         fig, ax = plt.subplots(figsize=(12, 6))
-        
-        
-        
-        for prefix, color in [('train', 'tab:blue'), ('val', 'tab:orange')]:
-            cols = [col for col in loss_cols if col.startswith(f'{prefix}_loss')]
-
-            sub_idx = 0
-            for col in cols:
-                is_total = col == f'{prefix}_loss'
-        
-                ax.plot(metric_df['epoch'],
-                        metric_df[col],
-                        label=col,
-                        color=color,
-                        linestyle='-' if is_total else linestyles[sub_idx % len(linestyles)])
-        
-                if not is_total:
-                    sub_idx += 1
-        
-        for i, col in enumerate(metric_cols):
-            ax.plot(metric_df['epoch'], metric_df[col], label=col, color=colors[i])
-        
+        handles = []
+    
+        for i, col in enumerate(loss_cols + metric_cols):
+            color = cmap(order[i % len(order)])
+    
+            ax.plot(val_epochs, val_df[col].to_numpy(), color=color, linestyle='-')
+    
+            t_col = col.replace('val_loss', 'train_loss', 1) if col in loss_cols else col
+            if t_col in train_df.columns:
+                ax.plot(train_epochs, train_df[t_col].to_numpy(), color=color, linestyle='--')
+    
+            label = col.replace('val_', '', 1) if col in loss_cols else col
+            handles.append(plt.Line2D([0], [0], color=color, label=label))
+    
+        handles += [plt.Line2D([0], [0], color='k', linestyle='-', label='validation'),
+                    plt.Line2D([0], [0], color='k', linestyle='--', label='train')]
+    
         ax.set_title(f"Fold {self.fold} - {task} - {var}")
         ax.set_xlabel("Epoch")
         ax.set_ylabel("Value")
         ax.set_ylim(0, 1.05)
-        ax.legend(loc="lower left", fontsize=8)
-        plt.tight_layout()
-        fig.savefig(self.plot_path / f"Fold {self.fold} - {task} - {var}.png", dpi=300)
+        ax.legend(handles=handles, loc='center left', bbox_to_anchor=(1.01, 0.5), fontsize=8)
+        fig.tight_layout()
+        fig.savefig(self.plot_path / f"Fold {self.fold} - {task} - {var}.png", dpi=300, bbox_inches='tight')
         plt.close(fig)
          
         
@@ -242,11 +271,13 @@ class Metrics():
             df.write_parquet(path)
             
             self.dfs[task][var] = []
+            self.train_dfs[task][var] = []
             self.best_score[task][var] = {'score': -float('inf'),
                                           'threshold': None,
                                           'epoch': -1}
             self.best_dfs[task][var] = None
-            self.metric_history[task][var] = []
+            for p in ('train', 'val'):
+                self.metric_history[p][task][var] = []
             
 
     def log_model(self):

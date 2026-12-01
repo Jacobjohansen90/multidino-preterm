@@ -334,7 +334,7 @@ class PregnancyBatchSampler(Sampler):
         return len(self.batches)
     
 class DataSplits:
-    def __init__(self, cfg, save_path, unique_column='CPR_MOTHER', cutoffs=[28,32,34,37]):
+    def __init__(self, cfg, save_path, unique_column='CPR_CHILD', cutoffs=[28,32,34,37]):
         self.unique_column=unique_column
         self.oversample_ratio = cfg.data.oversample_ratio
         self.folds=cfg.data.folds
@@ -489,6 +489,7 @@ class DataSplits:
                                                                 pl.col("_idx").cast(pl.String)]).alias(self.unique_column)).drop("_idx")
         
                 # Keep original pregnancies and append duplicates
+                extra_df = extra_df.select(train_df.columns) #Put columns in correct order
                 train_df = pl.concat([train_df, extra_df])
 
         if (cfg.data.batch_size % 4) != 0:

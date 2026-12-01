@@ -97,7 +97,9 @@ def model_from_conf(cfg, weights_path=None):
     #Self attention transformer
     pregnancy_transformer = PregnancyTransformer(vit_model.embed_dim, cfg.model.self_attention.num_heads, 
                                                  cfg.model.self_attention.num_layers, 
-                                                 cfg.model.self_attention.dropout)
+                                                 cfg.model.self_attention.dropout,
+                                                 cfg.model.self_attention.embed_dropout,
+                                                 cfg.model.self_attention.image_dropout)
     
     model_parts['pregnancy_transformer'] = pregnancy_transformer
 

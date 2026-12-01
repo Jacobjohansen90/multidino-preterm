@@ -42,6 +42,7 @@ for fold in range(cfg.data.folds):
     optimizer = get_optimizer(model, cfg)
     scheduler = get_cosine_schedule_with_warmup(optimizer, cfg)
     Loss.reset()
+    Loss.reset_weights()
 
     for epoch in range(cfg.training.epochs):
         update_freezing(model, epoch, cfg)
