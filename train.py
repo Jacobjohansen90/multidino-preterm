@@ -52,6 +52,8 @@ for fold in range(cfg.data.folds):
             optimizer.zero_grad()
             outputs, _ = model(data)
 
+            metrics.update_train(outputs, data)
+
             loss = Loss(outputs, data)
             loss.backward()
             optimizer.step()
