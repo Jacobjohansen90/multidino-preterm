@@ -82,6 +82,7 @@ model:
     dropout: 0.2
     embed_dropout: 0.2
     image_dropout: 0
+    feature_noise: 0.1
 
   head:
     layer_dims: []

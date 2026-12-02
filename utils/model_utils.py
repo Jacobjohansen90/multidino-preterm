@@ -99,7 +99,8 @@ def model_from_conf(cfg, weights_path=None):
                                                  cfg.model.self_attention.num_layers, 
                                                  cfg.model.self_attention.dropout,
                                                  cfg.model.self_attention.embed_dropout,
-                                                 cfg.model.self_attention.image_dropout)
+                                                 cfg.model.self_attention.image_dropout,
+                                                 cfg.model.self_attention.feature_noise)
     
     model_parts['pregnancy_transformer'] = pregnancy_transformer
 
