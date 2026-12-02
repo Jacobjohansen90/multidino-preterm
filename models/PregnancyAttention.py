@@ -10,10 +10,11 @@ import torch
 
 class PregnancyTransformer(nn.Module):
     def __init__(self, embed_dim, num_heads=4, num_layers=1, dropout=0.2, 
-                 embedding_dropout=0.2, image_dropout=0.2):
+                 embedding_dropout=0.2, image_dropout=0.2, noise_std=0.1):
         super().__init__()
         self.embed_drop = nn.Dropout(embedding_dropout)
         self.image_dropout = image_dropout
+        self.noise_std = noise_std
         
         # Learnable pregnancy token
         self.cls_token = nn.Parameter(torch.zeros(1, 1, embed_dim))
@@ -36,7 +37,13 @@ class PregnancyTransformer(nn.Module):
 
     def forward(self, features, pregnancy_indices):
         device = features.device
-      
+        
+        #Add nosie to features
+        if self.training and self.noise_std > 0:
+            # scale noise by the embedding std so it is relative, not absolute
+            scale = features.detach().std(dim=-1, keepdim=True)
+            features = features + self.noise_std * scale * torch.randn_like(features)
+        
         #Dropout for features
         features = self.embed_drop(features)
         

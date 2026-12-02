@@ -265,7 +265,7 @@ def mark_df(df, criteria):
         
         logger.info(f"{criteria.name} marked {df.unique('CPR_CHILD')[criteria.mark_name].sum()} children")
         
-        return df    
+    return df    
 
 
 def find_close_births(df, criteria):
