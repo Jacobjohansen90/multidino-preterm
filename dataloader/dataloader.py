@@ -299,43 +299,62 @@ class PregnancyBatchSampler(Sampler):
         self.image_counts = image_counts
         self.batch_size = batch_size
         self.shuffle = shuffle
+        self.sizes = [min(c, batch_size) for c in image_counts]
 
-        # First-fit decreasing: place larger pregnancies first.
-        order = sorted(range(len(image_counts)), key=lambda i: min(image_counts[i], batch_size), reverse=True)
+        # Deterministic first-fit-decreasing packing (used when shuffle=False)
+        order = sorted(range(len(self.sizes)), key=lambda i: self.sizes[i], reverse=True)
+        self.fixed_batches = self._pack(order, first_fit=True)
 
-        self.batches = []
-        remaining = []
+        # Estimated length for the shuffled case (varies by a batch or so per epoch)
+        self._len = len(self._pack(random.sample(range(len(self.sizes)), len(self.sizes)))) \
+                    if shuffle else len(self.fixed_batches)
 
-        for idx in order:
-            n_images = min(image_counts[idx], batch_size)
-
-            # Find the first batch with enough remaining capacity.
-            placed = False
-            for batch_idx, capacity in enumerate(remaining):
-                if n_images <= capacity:
-                    self.batches[batch_idx].append(idx)
-                    remaining[batch_idx] -= n_images
-                    placed = True
-                    break
-
-            if not placed:
-                self.batches.append([idx])
-                remaining.append(batch_size - n_images)
+    def _pack(self, order, first_fit=False):
+        batches, remaining = [], []
+        if first_fit:
+            for idx in order:
+                n = self.sizes[idx]
+                for b, cap in enumerate(remaining):
+                    if n <= cap:
+                        batches[b].append(idx)
+                        remaining[b] -= n
+                        break
+                else:
+                    batches.append([idx])
+                    remaining.append(self.batch_size - n)
+        else:
+            # Next-fit in the given order: fast, and with ~4 images per pregnancy
+            # against a capacity of 128 it wastes almost nothing.
+            cur, used = [], 0
+            for idx in order:
+                n = self.sizes[idx]
+                if cur and used + n > self.batch_size:
+                    batches.append(cur)
+                    cur, used = [], 0
+                cur.append(idx)
+                used += n
+            if cur:
+                batches.append(cur)
+        return batches
 
     def __iter__(self):
-        batches = [batch.copy() for batch in self.batches]
-        
-        if self.shuffle:
-            random.shuffle(batches)
+        if not self.shuffle:
+            yield from (b.copy() for b in self.fixed_batches)
+            return
 
+        order = list(range(len(self.sizes)))
+        random.shuffle(order)
+        batches = self._pack(order)
+        self._len = len(batches)
         yield from batches
 
     def __len__(self):
-        return len(self.batches)
+        return self._len
     
 class DataSplits:
-    def __init__(self, cfg, save_path, unique_column='CPR_CHILD', cutoffs=[28,32,34,37]):
-        self.unique_column=unique_column
+    def __init__(self, cfg, save_path, split_column='CPR_MOTHER', oversample_column='CPR_CHILD', cutoffs=[28,32,34,37]):
+        self.split_column = split_column
+        self.oversample_column = oversample_column
         self.oversample_ratio = cfg.data.oversample_ratio
         self.folds=cfg.data.folds
         self.cutoffs = sorted(cutoffs)
@@ -356,7 +375,7 @@ class DataSplits:
         self.train_df = train_df.with_columns(pl.lit(-1, dtype=pl.Int64).alias("fold"))
         
         # Group GA cutoffs
-        groups = test_df.group_by(self.unique_column).agg(pl.col("GA").min().alias("GA"))
+        groups = test_df.group_by(self.split_column).agg(pl.col("GA").min().alias("GA"))
 
         ga_weeks = pl.col("GA") // 7
 
@@ -370,13 +389,13 @@ class DataSplits:
         groups = (groups.with_columns(pl.int_range(pl.len())
                                       .shuffle().over("GA_group").alias("fold"))
                   .with_columns((pl.col("fold") % self.folds).alias("fold"))
-                  .select([self.unique_column, "fold"]))
+                  .select([self.split_column, "fold"]))
 
         # Assign the group's fold to every row
-        self.test_df = test_df.join(groups, on=self.unique_column, how="left")
+        self.test_df = test_df.join(groups, on=self.split_column, how="left")
         
-        #Check that self.unique_column is in exactly one fold
-        assert (self.test_df.group_by(self.unique_column).agg(pl.col("fold").n_unique().alias("n_folds"))
+        #Check that self.split_column is in exactly one fold
+        assert (self.test_df.group_by(self.split_column).agg(pl.col("fold").n_unique().alias("n_folds"))
                 .filter(pl.col("n_folds") != 1).height == 0)
         
         self.save_distributions(save_path)
@@ -449,7 +468,7 @@ class DataSplits:
                 norm_dict[var_name] = train_df.select(pl.mean_horizontal([pl.col(k) for k in key])).to_series().mean()
           
         if self.oversample_ratio != 0:
-            pregnancies = train_df.group_by(self.unique_column).agg((pl.col("GA").min() // 7 < max(self.cutoffs)).alias("positive"))
+            pregnancies = train_df.group_by(self.oversample_column).agg((pl.col("GA").min() // 7 < max(self.cutoffs)).alias("positive"))
         
             positives = pregnancies.filter(pl.col("positive"))
             negatives = pregnancies.filter(~pl.col("positive"))
@@ -475,18 +494,18 @@ class DataSplits:
                 else:
                     n_target = int(n_majority * self.oversample_ratio)
         
-                extra = minority.select(self.unique_column).sample(n=max(0, n_target - n_minority), with_replacement=True)
+                extra = minority.select(self.oversample_column).sample(n=max(0, n_target - n_minority), with_replacement=True)
         
                 # Give every sampled pregnancy a unique index
                 extra = extra.with_row_index("_idx")
         
                 # Duplicate all images belonging to each sampled pregnancy
-                extra_df = extra.join(train_df, on=self.unique_column, how="left")
+                extra_df = extra.join(train_df, on=self.oversample_column, how="left")
         
                 # Assign a new CPR_CHILD to each duplicated pregnancy
-                extra_df = extra_df.with_columns(pl.concat_str([pl.col(self.unique_column).cast(pl.String),
+                extra_df = extra_df.with_columns(pl.concat_str([pl.col(self.oversample_column).cast(pl.String),
                                                                 pl.lit("_"),
-                                                                pl.col("_idx").cast(pl.String)]).alias(self.unique_column)).drop("_idx")
+                                                                pl.col("_idx").cast(pl.String)]).alias(self.oversample_column)).drop("_idx")
         
                 # Keep original pregnancies and append duplicates
                 extra_df = extra_df.select(train_df.columns) #Put columns in correct order
