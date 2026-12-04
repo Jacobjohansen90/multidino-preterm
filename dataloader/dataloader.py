@@ -46,7 +46,9 @@ class PreTermDataset(Dataset):
         for var in cfg.data.remove:  
             df = df.filter(~pl.col(var))
         
-        self.df = df.with_columns(pl.when(condition).then(1000).otherwise(pl.col('GA')).alias('GA_valid'))
+        self.df = df.with_columns(pl.when(condition).then(1000).otherwise(pl.col('GA')).alias('GA_valid'),
+                                  (pl.col('GA') // 7).alias('GA_weeks'))
+        
                             
         self.groups = (self.df.with_row_index("img_idx").group_by(ID, maintain_order=True).agg(pl.col("img_idx")))
         self.pregnancy_ids = self.groups[ID].to_list()
@@ -68,8 +70,8 @@ class PreTermDataset(Dataset):
                     key = var_name
                 else:
                     columns = var_name
-                    key = '_'.join(var_name)
-    
+                    key = '_'.join(var_name)                    
+
                 values = self.df.select(pl.mean_horizontal([pl.col(v) for v in columns]).alias(key))[key]
                 norm_dicts[key] = {'mean': values.mean(),
                                    'std': values.std()}
