@@ -70,4 +70,5 @@ class RegressionHead(nn.Module):
             self.scale = norm_dict['std']
 
     def forward(self, x):
-        return {'logits': self.mean + self.scale * self.pred(x)}
+        return {'logits': self.mean + self.scale * self.pred(x),
+                'preds': self.mean + self.scale * self.pred(x)}
