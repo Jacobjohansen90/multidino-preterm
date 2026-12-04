@@ -53,7 +53,30 @@ class PreTermDataset(Dataset):
         self.pregnancy_indices = self.groups["img_idx"].to_list()
         self.image_counts = [len(indices) for indices in self.pregnancy_indices]
         
-        
+    def get_mean_std(self):
+        norm_dicts = {}
+    
+        for task, task_cfgs in self.tasks.items():
+            for task_cfg in task_cfgs:
+                if task_cfg.get('metric_type') != 'regression':
+                    continue
+    
+                var_name = task_cfg.get('variable')
+    
+                if isinstance(var_name, str):
+                    columns = [var_name]
+                    key = var_name
+                else:
+                    columns = var_name
+                    key = '_'.join(var_name)
+    
+                values = self.df.select(pl.mean_horizontal([pl.col(v) for v in columns]).alias(key))[key]
+                norm_dicts[key] = {'mean': values.mean(),
+                                   'std': values.std()}
+
+        return norm_dicts
+
+
     def setup_transforms(self):
         if self.train:
             self.transforms = A.Compose([A.Resize(height=self.img_size[0], width=self.img_size[1]),
@@ -132,14 +155,22 @@ class PreTermDataset(Dataset):
                 
                 #Check if task has cutoffs and apply them
                 cutoffs = task_cfg.get('cutoffs')
+                metric_type = task_cfg.get('metric_type')
                 if cutoffs:
-                    for cutoff in cutoffs:
-                        name = f"{var_name}_{cutoff}"
-                        labels[task][name] = var
-                        if not cond or (data.get('GA_valid')//7 < cutoff):
-                            masks[task][name] = torch.tensor([False])
+                    if metric_type == 'regression':
+                        labels[task][var_name] = var
+                        if not cond:
+                            masks[task][var_name] = torch.tensor([0])
                         else:
-                            masks[task][name] = torch.tensor([True])
+                            masks[task][var_name] = torch.tensor([data.get('GA_valid')])
+                    else:
+                        for cutoff in cutoffs:
+                            name = f"{var_name}_{cutoff}"
+                            labels[task][name] = var
+                            if not cond or (data.get('GA_valid')//7 < cutoff):
+                                masks[task][name] = torch.tensor([False])
+                            else:
+                                masks[task][name] = torch.tensor([True])
                 else:
                     labels[task][var_name] = var
                     masks[task][var_name] = torch.tensor([bool(cond)])
@@ -521,6 +552,8 @@ class DataSplits:
         ValData = PreTermDataset(val_df, cfg, train=False, max_images=val_test_batch_size, normalization_dict=norm_dict)
         TestData = PreTermDataset(test_df, cfg, train=False, max_images=val_test_batch_size, normalization_dict=norm_dict)       
         
+        norm_dicts = TrainData.get_mean_std()
+        
         TrainBatchSampler = PregnancyBatchSampler(TrainData.image_counts, batch_size, shuffle=True)
 
         ValBatchSampler = PregnancyBatchSampler(ValData.image_counts, val_test_batch_size, shuffle=False)
@@ -548,5 +581,5 @@ class DataSplits:
                                 num_workers=cfg.data.workers,
                                 collate_fn=CollateFn())
         
-        return TrainLoader, ValLoader, TestLoader
+        return norm_dicts, TrainLoader, ValLoader, TestLoader
         

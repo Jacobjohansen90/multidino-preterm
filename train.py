@@ -35,9 +35,9 @@ metrics = Metrics(cfg, save_path)
 
 for fold in range(cfg.data.folds):
     
-    TrainLoader, ValLoader, TestLoader = Data.get_split(fold, cfg)
+    norm_dicts, TrainLoader, ValLoader, TestLoader = Data.get_split(fold, cfg)
     
-    model = model_from_conf(cfg)
+    model = model_from_conf(cfg, norm_dicts=norm_dicts)
 
     optimizer = get_optimizer(model, cfg)
     scheduler = get_cosine_schedule_with_warmup(optimizer, cfg)

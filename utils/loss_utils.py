@@ -10,8 +10,8 @@ import torch.nn
 import copy
 
 class TaskLoss(torch.nn.Module):
-    def __init__(self, loss_cfg, weight, weight_multiplier, cutoff=None, 
-                 label_smoothing=None, label_smoothing_window=None, 
+    def __init__(self, loss_cfg, weight, weight_multiplier, metric_type, 
+                 cutoff=None, label_smoothing=None, label_smoothing_window=None, 
                  distance_weight=None, distance_window=None):
         super().__init__()
         self.original_weight = weight
@@ -23,6 +23,7 @@ class TaskLoss(torch.nn.Module):
         self.d_weight = distance_weight
         self.d_window = distance_window
         self.cutoff = cutoff
+        self.metric_type = metric_type
 
         loss_map = {'bce': torch.nn.BCEWithLogitsLoss,
                     'l1': torch.nn.L1Loss,
@@ -39,23 +40,36 @@ class TaskLoss(torch.nn.Module):
         
         
     def forward(self, logits, labels, mask):
-        if not mask.any():
-            return logits.sum()*0
-        else:
-            if self.d_weight:
-                dw = self.distance_weighting(labels)
-            else:
-                dw = torch.ones_like(labels)
-    
-            if self.ls:
-                labels = self.label_smoothing(labels)
-            else:
-                if self.cutoff:
-                    labels = (labels < self.cutoff).float()
-                
-            loss = (self.loss_fn(logits, labels)*dw)[mask].sum()*self.weight
+        if self.metric_type == 'regression':
+            mask = logits.squeeze(-1) < mask
             
-            return loss
+            if not mask.any():
+                return logits.sum()*0
+
+            else:
+                loss = self.loss_fn(logits.squeeze(-1), labels.float())
+                
+                return loss[mask].sum()*self.weight
+
+        else:
+            if not mask.any():
+                return logits.sum()*0
+
+            else:
+                if self.d_weight:
+                    dw = self.distance_weighting(labels)
+                else:
+                    dw = torch.ones_like(labels)
+        
+                if self.ls:
+                    labels = self.label_smoothing(labels)
+                else:
+                    if self.cutoff:
+                        labels = (labels < self.cutoff).float()
+                    
+                loss = (self.loss_fn(logits, labels)*dw)[mask].sum()*self.weight
+                
+                return loss
 
 
     def update_weight(self):
@@ -100,7 +114,9 @@ class ModelLoss(torch.nn.Module):
         for task_name, task_cfgs in cfg.tasks.items():
             self.loss_fns[task_name] = torch.nn.ModuleDict()
             for task_cfg in task_cfgs:
-                if 'cutoffs' in task_cfg:
+                metric_type = task_cfg.metric_type
+                
+                if 'cutoffs' in task_cfg and metric_type != 'regression':
                     n = len(task_cfg.cutoffs)
                 else:
                     n = 1
@@ -117,11 +133,11 @@ class ModelLoss(torch.nn.Module):
                 for i in range(n):
                     var = task_cfg.variable
                     var = var if isinstance(var, str) else '_'.join(var)
-                    if cutoffs[i]:
+                    if cutoffs[i] and metric_type != 'regression':
                         var = var + f"_{cutoffs[i]}"
                     self.key_pairs.append([task_name, var])
-                    self.loss_fns[task_name][var] = TaskLoss(task_cfg.loss, weights[i], weights_multi[i], cutoffs[i],
-                                                             label_smoothing=label_smoothing_values[i],
+                    self.loss_fns[task_name][var] = TaskLoss(task_cfg.loss, weights[i], weights_multi[i], metric_type,
+                                                             cutoffs[i], label_smoothing=label_smoothing_values[i],
                                                              label_smoothing_window=label_smoothing_windows[i],
                                                              distance_weight=distance_weights[i],
                                                              distance_window=distance_windows[i])

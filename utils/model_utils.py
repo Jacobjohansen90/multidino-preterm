@@ -9,7 +9,7 @@ Created on Mon Feb 23 10:17:10 2026
 import ultradino_finetune.models.dinov2.load as vit_load
 import logging
 from models.Transform import Transform, CNNTransform
-from models.Predictor import FCPredictor
+from models.Predictor import ClassificationHead, RegressionHead
 from models.BirthModel import BirthModel
 from models.PregnancyAttention import PregnancyTransformer
 import torch.nn as nn
@@ -64,7 +64,7 @@ def set_dropout(model, p=0.1):
             m.p = p
 
 
-def model_from_conf(cfg, weights_path=None):
+def model_from_conf(cfg, norm_dicts={}, weights_path=None):
     """Create GA model from configuration"""
     
     device = cfg.device.type
@@ -115,15 +115,17 @@ def model_from_conf(cfg, weights_path=None):
     
             cutoffs = task_cfg.get('cutoffs')
     
-            if cutoffs:
+            if cutoffs and task_cfg.metric_type == 'classification':
                 for cutoff in cutoffs:
-                    heads[task][f"{name}_{cutoff}"] = FCPredictor(vit_model.embed_dim,
-                                                                  cfg.model.head.dropout,
-                                                                  cfg.model.head.layer_dims)
+                    heads[task][f"{name}_{cutoff}"] = ClassificationHead(vit_model.embed_dim,
+                                                                         cfg.model.head.dropout,
+                                                                         cfg.model.head.layer_dims)
             else:
-                heads[task][name] = FCPredictor(vit_model.embed_dim,
-                                                cfg.model.head.dropout,
-                                                cfg.model.head.layer_dims)
+                norm_dict = norm_dicts.get(name)
+                heads[task][name] = RegressionHead(vit_model.embed_dim,
+                                                   cfg.model.head.dropout,
+                                                   cfg.model.head.layer_dims,
+                                                   mean_std=norm_dict)
     
     
 

@@ -85,59 +85,77 @@ class Metrics():
 
     def update(self, outputs, data, test=False):
         if test is False:
-            for task, var, cutoff, _ in self.keys:
-                mask = data['masks'][task][var]
-                labels = data['labels'][task][var]
-                if cutoff is not None:
-                    labels = labels < cutoff
-                #Make img_paths pregnancy level
-                img_paths = [[path for path, idx in zip(data['img_paths'], data['pregnancy_indices'].cpu().numpy()) if idx == i]
-                             for i in range(len(data['IDs']))]
-                df = pl.DataFrame({'CPR_CHILD': data['IDs'],
-                                   'img_paths': img_paths,
-                                   'preds': outputs[task][var]['preds'].flatten().cpu().numpy(),
-                                   'labels': labels.flatten().cpu().numpy(),
-                                   'treatment': data['treatment'],
-                                   'fold': self.fold}).filter(mask.flatten().cpu().numpy())
-                if df.height > 0:
-                    self.dfs[task][var].append(df)
+            keys = self.keys
         else:
-            task, var, cutoff, _ = self.keys[self.task_counter - 1]
-            mask = data['masks'][task][var]
-            labels = data['labels'][task][var]
-            if cutoff is not None:
-                labels = labels < cutoff
+            keys = [self.keys[self.task_counter - 1]]
+        for task, var, cutoff, metric_type in keys:
+            if metric_type == 'regression':
+                base_var = var.rsplit(f"_{cutoff}", 1)[0] if cutoff is not None else var
+                preds = outputs[task][base_var]['preds']
+                labels = data['labels'][task][base_var]
+                mask = data['masks'][task][base_var]
+                
+                if cutoff is not None:
+                    mask = mask >= cutoff
+            else:
+                base_var = var
+                preds = outputs[task][var]['preds']
+                labels = data['labels'][task][base_var]
+                mask = data['masks'][task][base_var]
+
             #Make img_paths pregnancy level
             img_paths = [[path for path, idx in zip(data['img_paths'], data['pregnancy_indices'].cpu().numpy()) if idx == i]
                          for i in range(len(data['IDs']))]
-            df = pl.DataFrame({'CPR_CHILD': data['IDs'],
-                               'img_paths': img_paths,
-                               'preds': outputs[task][var]['preds'].flatten().cpu().numpy(),
-                               'labels': labels.flatten().cpu().numpy(),
-                               'treatment': data['treatment'],
-                               'threshold': self.best_score[task][var]['threshold'],
-                               'fold': self.fold}).filter(mask.flatten().cpu().numpy())
+
+            df_data = pl.DataFrame({'CPR_CHILD': data['IDs'],
+                                    'img_paths': img_paths,
+                                    'preds': preds.flatten().cpu().numpy(),
+                                    'labels': labels.flatten().cpu().numpy(),
+                                    'treatment': data['treatment'],
+                                    'fold': self.fold})
+          
+            if test:
+                df_data = df_data.with_columns(pl.lit(self.best_score[task][var]['threshold']).alias('threshold'))
+            
+            mask = mask.flatten().cpu().numpy().astype(bool)
+            df = df_data.filter(mask)
+
             if df.height > 0:
                 self.dfs[task][var].append(df)
+            
 
 
     def update_train(self, outputs, data):
         with torch.no_grad():
-            for task, var, cutoff, _ in self.keys:
-                mask = data['masks'][task][var].flatten().cpu().numpy().astype(bool)   # dummy pregnancy is False
+            for task, var, cutoff, metric_type in self.keys:
+                if metric_type == 'regression':
+                    base_var = var.rsplit(f'_{cutoff}', 1)[0] if cutoff is not None else var
+                    preds = outputs[task][base_var]['preds']
+                    labels = data['labels'][task][base_var]
+                    mask = data['masks'][task][base_var]
+
+                    if cutoff is not None:
+                        mask = mask >= cutoff
+                
+                else:
+                    base_var = var
+                    preds = outputs[task][var]['preds']
+                    labels = data['labels'][task][var]
+                    mask = data['masks'][task][var]
+        
+                mask = mask.flatten().cpu().numpy().astype(bool)
                 if not mask.any():
                     continue
-                labels = data['labels'][task][var]
-                if cutoff is not None:
-                    labels = labels < cutoff
+        
                 df = pl.DataFrame({'CPR_CHILD': data['IDs'],
-                                   'preds': outputs[task][var]['preds'].detach().flatten().float().cpu().numpy(),
+                                   'preds': preds.detach().flatten().float().cpu().numpy(),
                                    'labels': labels.flatten().cpu().numpy(),
                                    'treatment': data['treatment'],
                                    'fold': self.fold}).filter(mask)
+        
                 if df.height > 0:
                     self.train_dfs[task][var].append(df)
-
+                
 
     def log_epoch(self, train_loss, val_loss):
         losses = {}
@@ -157,14 +175,25 @@ class Metrics():
             for prefix, df in [('val', pl.concat(self.dfs[task][var])), ('train', pl.concat(self.train_dfs[task][var]))]:
                 metrics[prefix] = {}
                 preds = torch.tensor(df['preds'].to_numpy(), dtype=torch.float32)
-                if task_type == 'classification':
-                    labels = torch.tensor(df['labels'].to_numpy(), dtype=torch.int32)
-                else:
-                    labels = torch.tensor(df['labels'].to_numpy(), dtype=torch.float32)
+                labels = torch.tensor(df['labels'].to_numpy(), dtype=torch.float32)
      
                 for name, metric in self.metric_fns[task][var].items():
+                    if task_type == 'regression':
+                        if name == 'AUC':
+                            temp_preds = -preds
+                            temp_labels = (labels < cutoff).int()
+                        elif name in ('Sensitivity', 'Specificity'):
+                            temp_preds = (preds < cutoff).int()
+                            temp_labels = (labels < cutoff).int()
+                        else:
+                            temp_preds = preds
+                            temp_labels = labels
+                    
+                    else:
+                        temp_preds = preds
+                        temp_labels = labels
                     metric.reset()
-                    output = metric(preds, labels)
+                    output = metric(temp_preds, temp_labels)
                     
                     if isinstance(output, tuple):
                         metrics[prefix][name] = round(output[0].item(), 3)
@@ -281,26 +310,31 @@ class Metrics():
             
 
     def log_model(self):
-        for task, var, _, task_type in self.keys:
+        for task, var, cutoff, task_type in self.keys:
             df = pl.concat(self.val_preds[task][var])
             val_metrics = {}
             #Get validation metrics
             for pop, pop_df in [('All Births', df), ('Non-treated', df.filter(~pl.col('treatment')))]:
-                if task_type == 'classification':
+                if task_type == 'regression':
+                    pop_df = pop_df.with_columns((pl.col('preds') < cutoff).cast(pl.Int8).alias('preds_binary'),
+                                                 (-pl.col('preds')).alias('preds_normalized'))
+                    
+                else:
                     pop_df = pop_df.with_columns((pl.col('preds') - pl.col('threshold') + 0.5).clip(0, 1).alias('preds_normalized'),
                                                  (pl.col('preds') >= pl.col('threshold')).cast(pl.Int8).alias('preds_binary'))
+                
                 
                 val_metrics[pop] = {'overall': {}, 'folds': {metric: [] for metric in self.metric_fns[task][var].keys()}}
 
                 #Get overall metric
                 for name, metric in self.metric_fns[task][var].items():
-                    val_metrics[pop]['overall'][name] = self.calculate_metric(pop_df, name, metric, task_type)
+                    val_metrics[pop]['overall'][name] = self.calculate_metric(pop_df, name, metric, cutoff)
                     
                 #Get fold level metrics
                 for fold in pop_df['fold'].unique().to_list():
                     fold_df = pop_df.filter(pl.col('fold') == fold)
                     for name, metric in self.metric_fns[task][var].items():
-                        val_metrics[pop]['folds'][name].append(self.calculate_metric(fold_df, name, metric, task_type))
+                        val_metrics[pop]['folds'][name].append(self.calculate_metric(fold_df, name, metric, cutoff))
 
             self.plot_fold_variability(val_metrics, f"{task} - {var}")
 
@@ -308,13 +342,18 @@ class Metrics():
             test_metrics = {}
             #Get test metrics
             for pop, pop_df in [('All Births', df), ('Non-treated', df.filter(~pl.col('treatment')))]:
-                if task_type == 'classification':
+                if task_type == 'regression':
+                    pop_df = pop_df.with_columns((pl.col('preds') < cutoff).cast(pl.Int8).alias('preds_binary'),
+                                                 (-pl.col('preds')).alias('preds_normalized'))
+                    
+                else:
                     pop_df = pop_df.with_columns((pl.col('preds') - pl.col('threshold') + 0.5).clip(0, 1).alias('preds_normalized'),
                                                  (pl.col('preds') >= pl.col('threshold')).cast(pl.Int8).alias('preds_binary'))
                 
+                
                 test_metrics[pop] = {metric: {} for metric in self.metric_fns[task][var]}
                 for name, metric in self.metric_fns[task][var].items():
-                    res, ci_lower, ci_upper = self.calculate_metric(pop_df, name, metric, task_type, calculate_CI=True)
+                    res, ci_lower, ci_upper = self.calculate_metric(pop_df, name, metric, cutoff, calculate_CI=True)
                     test_metrics[pop][name]['overall'] = res
                     test_metrics[pop][name]['ci_lower'] = ci_lower
                     test_metrics[pop][name]['ci_upper'] = ci_upper
@@ -323,7 +362,7 @@ class Metrics():
             for pop in test_metrics:
                 pop_df = df if pop == 'All Births' else df.filter(~pl.col('treatment'))
 
-                n_preterm = pop_df['labels'].sum()
+                n_preterm = (pop_df['labels'] < cutoff).sum()
                 n_non_preterm = pop_df.height - n_preterm
 
                 report.append(f"-- {pop} --\n"
@@ -346,15 +385,15 @@ class Metrics():
                 f.write(report)
                 
             
-    def calculate_metric(self, df, name, metric, task_type, calculate_CI=False):
-        if task_type == 'classification':
-            labels = torch.tensor(df['labels'].to_numpy(), dtype=torch.int32)
-        else:
-            labels = torch.tensor(df['labels'].to_numpy(), dtype=torch.float32)
+    def calculate_metric(self, df, name, metric, cutoff, calculate_CI=False):
+        labels = torch.tensor(df['labels'].to_numpy(), dtype=torch.float32)
+
         if name in ['AUC', 'SensAtSpec']:
             preds = df['preds_normalized']
+            labels = labels < cutoff
         elif name in ['Sensitivity', 'Specificity']:
             preds = df['preds_binary']
+            labels = labels < cutoff
         else:
             preds = df['preds']
         
@@ -363,13 +402,13 @@ class Metrics():
         result = output[0].item() if isinstance(output, tuple) else output.item()
         
         if calculate_CI:
-            ci_lower, ci_upper = self.calculate_CI(df, name, metric, task_type)
+            ci_lower, ci_upper = self.calculate_CI(df, name, metric, cutoff)
             return result, ci_lower, ci_upper
         else:
             return result
     
     
-    def calculate_CI(self, df, name, metric, task_type):
+    def calculate_CI(self, df, name, metric, cutoff):
         rng = np.random.default_rng()
         bootstrap_metrics = []
         counter = 0
@@ -383,10 +422,12 @@ class Metrics():
             bootstrap_df = df[indices]
 
             #Check if both labels are present
-            if bootstrap_df['labels'].sum() == 0 or bootstrap_df['labels'].sum() == bootstrap_df.height:
-                continue
+            if name in ['AUC', 'SensAtSpec', 'Sensitivity', 'Specificity']:
+                binary_labels = bootstrap_df['labels'] < cutoff
+                if binary_labels.sum() == 0 or binary_labels.sum() == bootstrap_df.height:
+                    continue
             
-            result = self.calculate_metric(bootstrap_df, name, metric, task_type)
+            result = self.calculate_metric(bootstrap_df, name, metric, cutoff)
             bootstrap_metrics.append(result)
         
         ci_lower, ci_upper = np.percentile(bootstrap_metrics, [2.5, 97.5])
@@ -441,7 +482,10 @@ class Metrics():
                        'AUC': tmc.AUROC(task='binary')}
             
         elif task_type == 'regression':
-            metrics = {'MSE': tmr.MeanSquaredError()}
+            metrics = {'MSE': tmr.MeanSquaredError(),
+                       'Sensitivity': tmc.Recall(task='binary', threshold=t),
+                       'Specificity': tmc.Specificity(task='binary', threshold=t),
+                       'AUC': tmc.AUROC(task='binary')}
             
         else:
             raise ValueError(f"Task type {task_type} not understood")
