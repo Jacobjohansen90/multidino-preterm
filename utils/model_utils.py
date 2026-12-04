@@ -125,7 +125,7 @@ def model_from_conf(cfg, norm_dicts={}, weights_path=None):
                 heads[task][name] = RegressionHead(vit_model.embed_dim,
                                                    cfg.model.head.dropout,
                                                    cfg.model.head.layer_dims,
-                                                   mean_std=norm_dict)
+                                                   norm_dict=norm_dict)
     
     
 
