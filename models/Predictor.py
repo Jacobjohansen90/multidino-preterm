@@ -62,7 +62,7 @@ class RegressionHead(nn.Module):
                 nn.init.zeros_(module.weight)
                 nn.init.zeros_(module.bias)
         
-        if norm_dict:
+        if not norm_dict:
             self.mean = 0
             self.scale = 1
         else:
@@ -70,5 +70,6 @@ class RegressionHead(nn.Module):
             self.scale = norm_dict['std']
 
     def forward(self, x):
-        return {'logits': self.mean + self.scale * self.pred(x),
-                'preds': self.mean + self.scale * self.pred(x)}
+        out = self.mean + self.scale * self.pred(self.dropout(self.fc(x)))
+        return {'logits': out,
+                'preds': out}

@@ -181,10 +181,12 @@ class ModelLoss(torch.nn.Module):
             logits = outputs[task][var]['logits']
             labels = data['labels'][task][var].to(self.device)
             mask = data['masks'][task][var].to(self.device)
-            temp_loss = self.loss_fns[task][var](logits, labels, mask)
+            fn = self.loss_fns[task][var]
+            temp_loss = fn(logits, labels, mask)
             loss = loss + temp_loss
+            count = (mask > 0).sum().item() if fn.metric_type == 'regression' else mask.sum().item()
             self.task_loss[task]['loss'].append(temp_loss.item())
-            self.task_loss[task]['count'].append(mask.sum().item())
+            self.task_loss[task]['count'].append(count)
         return loss / self.norm
 
     
