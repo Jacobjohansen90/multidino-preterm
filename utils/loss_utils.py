@@ -41,13 +41,13 @@ class TaskLoss(torch.nn.Module):
         
     def forward(self, logits, labels, mask):
         if self.metric_type == 'regression':
-            mask = logits.squeeze(-1) < mask
+            mask = logits < mask
             
             if not mask.any():
                 return logits.sum()*0
 
             else:
-                loss = self.loss_fn(logits.squeeze(-1), labels.float())
+                loss = self.loss_fn(logits, labels.float())
                 
                 return loss[mask].sum()*self.weight
 
