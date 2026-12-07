@@ -16,14 +16,18 @@ from utils.optim_loader import get_optimizer, get_cosine_schedule_with_warmup
 from utils.loss_utils import ModelLoss
 from utils.metrics import Metrics
 from utils.utils import setup
-
 import warnings
+
+#%%Fixes
 warnings.filterwarnings("ignore", message="The image is already gray.")
 warnings.filterwarnings("ignore", category=UserWarning, module="torchmetrics")
+warnings.filterwarnings("ignore", message=".*xFormers.*")
+
+torch.multiprocessing.set_sharing_strategy('file_system')
+torch.set_float32_matmul_precision("high")
 
 #%%Load config and setup logger(s) 
 cfg = OmegaConf.load("/projects/users/data/UCPH/DeepFetal/projects/preterm/multidino-preterm/confs/training_confs/append_tokens_vitb16.yaml")
-torch.set_float32_matmul_precision("high")
 save_path = setup(cfg)
 
 #%% Load and train n folds of models
