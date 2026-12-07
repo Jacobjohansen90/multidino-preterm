@@ -9,6 +9,18 @@ import torch
 import torch.nn
 import copy
 
+class L1L2Loss(torch.nn.Module):
+    #Per-item L1 + L2
+    def __init__(self, reduction='none', l1_weight=1.0, l2_weight=1.0):
+        super().__init__()
+        self.l1 = torch.nn.L1Loss(reduction=reduction)
+        self.l2 = torch.nn.MSELoss(reduction=reduction)
+        self.l1_weight = l1_weight
+        self.l2_weight = l2_weight
+
+    def forward(self, pred, target):
+        return self.l1_weight * self.l1(pred, target) + self.l2_weight * self.l2(pred, target)
+
 class TaskLoss(torch.nn.Module):
     def __init__(self, loss_cfg, weight, weight_multiplier, metric_type, 
                  cutoff=None, label_smoothing=None, label_smoothing_window=None, 
@@ -27,7 +39,9 @@ class TaskLoss(torch.nn.Module):
 
         loss_map = {'bce': torch.nn.BCEWithLogitsLoss,
                     'l1': torch.nn.L1Loss,
-                    'l2': torch.nn.MSELoss}
+                    'l2': torch.nn.MSELoss,
+                    'l1_l2': L1L2Loss,
+                    'huber': torch.nn.HuberLoss}
         
         func = loss_map[loss_cfg.func]
 
@@ -35,6 +49,13 @@ class TaskLoss(torch.nn.Module):
             self.register_buffer('initial_pos_weight', torch.tensor(loss_cfg.pos_weight, dtype=torch.float32))
             self.loss_fn = func(reduction='none', pos_weight=self.initial_pos_weight.clone())
             self.pos_weight_multiplier = loss_cfg.pos_multiplier
+        elif loss_cfg.func == 'l1_l2':
+            l1_weight=loss_cfg.get('l1_weight', 1.0)
+            l2_weight=loss_cfg.get('l2_weight', 1.0)
+            self.loss_fn = func(reduction='none', l1_weight=l1_weight, l2_weight=l2_weight)
+        elif loss_cfg.func == 'huber':
+            delta = loss_cfg.get('delta', 1.0)
+            self.loss_fn = func(delta=delta)
         else:
             self.loss_fn = func(reduction='none')
         

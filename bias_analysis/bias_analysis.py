@@ -361,9 +361,9 @@ def get_bias_metrics(df, overall_metrics=None):
         subgroup_fraction = n / overall_metrics['n']
         preterm_prevalence = n_preterm / n if n else 0
 
-        missed = 100_000 * subgroup_fraction * preterm_prevalence * (overall_metrics['sens'] - sens)
+        missed = 100000 * subgroup_fraction * preterm_prevalence * (overall_metrics['sens'] - sens)
 
-        extra_fp = 100_000 * subgroup_fraction * (1 - preterm_prevalence) * (overall_metrics['spec'] - spec)
+        extra_fp = 100000 * subgroup_fraction * (1 - preterm_prevalence) * (overall_metrics['spec'] - spec)
 
         report['Missed / 100k'] = f"{missed:+.1f}"
         report['Extra FP / 100k'] = f"{extra_fp:+.1f}"
