@@ -154,9 +154,12 @@ class PreTermDataset(Dataset):
                         
                 if mask_value is not None and var == mask_value:
                     cond = 0
-
+                    
+                clip = task_cfg.get('clip')
+                if clip:
+                    var = max(clip[0], min(var, clip[1]))
                 var = torch.tensor([var], dtype=torch.float32)
-
+                
                 #Check if task has cutoffs and apply them
                 cutoffs = task_cfg.get('cutoffs')
                 metric_type = task_cfg.get('metric_type')
