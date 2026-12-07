@@ -24,7 +24,7 @@ warnings.filterwarnings("ignore", category=UserWarning, module="torchmetrics")
 warnings.filterwarnings("ignore", message=".*xFormers.*")
 
 torch.multiprocessing.set_sharing_strategy('file_system')
-torch.set_float32_matmul_precision("high")
+torch.set_float32_matmul_precision("high") 
 
 #%%Load config and setup logger(s) 
 cfg = OmegaConf.load("/projects/users/data/UCPH/DeepFetal/projects/preterm/multidino-preterm/confs/training_confs/append_tokens_vitb16.yaml")
