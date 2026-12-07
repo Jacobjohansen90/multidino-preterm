@@ -46,7 +46,7 @@ class PreTermDataset(Dataset):
         for var in cfg.data.remove:  
             df = df.filter(~pl.col(var))
         
-        self.df = df.with_columns(pl.when(condition).then(1000).otherwise(pl.col('GA')).alias('GA_valid'),
+        self.df = df.with_columns(pl.when(condition).then(100).otherwise(pl.col('GA')//7).alias('GA_valid'),
                                   (pl.col('GA') // 7).alias('GA_weeks'))
         
                             
@@ -128,18 +128,16 @@ class PreTermDataset(Dataset):
         #Prepare labels & masks
         labels = {}
         masks = {}
-        
-        GA_weeks = data.get('GA')//7
-        
+               
         for task, task_cfgs in self.tasks.items():
             labels[task] = {}
             masks[task] = {}
             for task_cfg in task_cfgs:
                 #Get variable value
                 var_name = task_cfg.get('variable')
-                if var_name == 'GA_weeks':
-                    var = GA_weeks
-                elif isinstance(var_name, str):
+                mask_value = task_cfg.get('mask_value')
+
+                if isinstance(var_name, str):
                     var = data.get(var_name)
                     var = float(var) if var is not None else 0.0
                 else:
@@ -147,14 +145,18 @@ class PreTermDataset(Dataset):
                     var = sum(values) / len(values) if values else 0.0
                     var_name = '_'.join(var_name)
                         
-                var = torch.tensor([var], dtype=torch.float32)
                 #Check for a condition on the task
                 conditions = task_cfg.get('conditional') or []
                 cond = 1
                 for condition in conditions:
                     if data.get(condition[0]) != condition[1]:
                         cond = 0
-                
+                        
+                if mask_value is not None and var == mask_value:
+                    cond = 0
+
+                var = torch.tensor([var], dtype=torch.float32)
+
                 #Check if task has cutoffs and apply them
                 cutoffs = task_cfg.get('cutoffs')
                 metric_type = task_cfg.get('metric_type')
@@ -169,7 +171,7 @@ class PreTermDataset(Dataset):
                         for cutoff in cutoffs:
                             name = f"{var_name}_{cutoff}"
                             labels[task][name] = var
-                            if not cond or (data.get('GA_valid')//7 < cutoff):
+                            if not cond or (data.get('GA_valid') < cutoff):
                                 masks[task][name] = torch.tensor([False])
                             else:
                                 masks[task][name] = torch.tensor([True])

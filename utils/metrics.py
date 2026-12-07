@@ -160,12 +160,10 @@ class Metrics():
     def log_epoch(self, train_loss, val_loss):
         losses = {}
 
-        for loss_task in train_loss:
-            losses[f'train_loss_{loss_task}'] = round(np.average(train_loss[loss_task]['loss'],
-                                                                 weights=train_loss[loss_task]['count']), 3)
-            losses[f'val_loss_{loss_task}'] = round(np.average(val_loss[loss_task]['loss'],
-                                                               weights=val_loss[loss_task]['count']), 3)
-        
+        for t in train_loss:
+            losses[f'train_loss_{t}'] = round(sum(train_loss[t]['loss']) / max(sum(train_loss[t]['count']), 1), 3)
+            losses[f'val_loss_{t}'] = round(sum(val_loss[t]['loss']) / max(sum(val_loss[t]['count']), 1), 3)
+            
         losses['train_loss'] = sum(value for key, value in losses.items() if key.startswith('train_loss_'))
         losses['val_loss'] = sum(value for key, value in losses.items() if key.startswith('val_loss_'))
         
@@ -215,6 +213,7 @@ class Metrics():
                 
                 metrics_df[prefix] = pl.DataFrame(self.metric_history[prefix][task][var])
             metrics_df['val'].write_csv(self.metrics_path / f"metrics_{task}_{var}_fold_{self.fold}.csv")
+            metrics_df['train'].write_csv(self.metrics_path / f"train_metrics_{task}_{var}_fold_{self.fold}.csv")
     
             self.dfs[task][var] = []
             self.train_dfs[task][var] = []

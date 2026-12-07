@@ -41,19 +41,20 @@ class TaskLoss(torch.nn.Module):
         
     def forward(self, logits, labels, mask):
         if self.metric_type == 'regression':
-            mask = logits < mask
+            if mask.dtype != torch.bool:
+                mask = (mask > 0) & (logits < mask)
             
             if not mask.any():
-                return logits.sum()*0
+                return logits.sum()*0, mask
 
             else:
                 loss = self.loss_fn(logits, labels.float())
                 
-                return loss[mask].sum()*self.weight
+                return loss[mask].sum()*self.weight, mask
 
         else:
             if not mask.any():
-                return logits.sum()*0
+                return logits.sum()*0, mask
 
             else:
                 if self.d_weight:
@@ -69,7 +70,7 @@ class TaskLoss(torch.nn.Module):
                     
                 loss = (self.loss_fn(logits, labels)*dw)[mask].sum()*self.weight
                 
-                return loss
+                return loss, mask
 
 
     def update_weight(self):
@@ -182,11 +183,10 @@ class ModelLoss(torch.nn.Module):
             labels = data['labels'][task][var].to(self.device)
             mask = data['masks'][task][var].to(self.device)
             fn = self.loss_fns[task][var]
-            temp_loss = fn(logits, labels, mask)
+            temp_loss, mask = fn(logits, labels, mask)
             loss = loss + temp_loss
-            count = (mask > 0).sum().item() if fn.metric_type == 'regression' else mask.sum().item()
             self.task_loss[task]['loss'].append(temp_loss.item())
-            self.task_loss[task]['count'].append(count)
+            self.task_loss[task]['count'].append(mask.sum().item())
         return loss / self.norm
 
     
