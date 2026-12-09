@@ -82,28 +82,27 @@ def bias_analysis(variable_df, dfs, model_path, bias_cfg, n_digits=3):
             for var in tqdm(bias_cfg.bias_variables, desc=f"Bias analysis {task} {pred_file['cutoff']}"):
                 if isinstance(var.variable, (list, ListConfig)):
                     cols = [c for c in var.variable if c in df.columns]
-                    var_col = var.variable[0]
-                    df = df.with_columns(pl.mean_horizontal([pl.col(c).cast(pl.Float64) for c in cols]).alias(var_col))
-                else:
-                    var_col = var.variable
+                    var.variable = var.variable[0]
+                    df = df.with_columns(pl.mean_horizontal([pl.col(c).cast(pl.Float64) for c in cols]).alias(var.variable))
+
         
                 results[var.name] = {}
         
                 for pop, pop_df in [("All Births", df), ("Non-treated", df.filter(~pl.col("treatment")))]:
                     results[var.name][pop] = {}
 
-                    var_df = pop_df.filter(pl.col(var_col).is_not_null())        
+                    var_df = pop_df.filter(pl.col(var.variable).is_not_null())        
                     var_df = var_df.select(['CPR_CHILD', 'preds', 'preds_binary', 'preds_normalized',
-                                            'labels', 'threshold', var_col])
+                                            'labels', 'threshold', var.variable])
         
-                    var_df, order = categorize_variable(var_df, var_col)
+                    var_df, order = categorize_variable(var_df, var.variable)
                     orders[var.name] = ['Overall'] + order
         
                     report, overall_metrics = get_bias_metrics(var_df)
                     results[var.name][pop]['Overall'] = report
         
-                    for subgroup_df in var_df.partition_by(var_col, maintain_order=True):
-                        subgroup = subgroup_df[var_col][0]
+                    for subgroup_df in var_df.partition_by(var.variable, maintain_order=True):
+                        subgroup = subgroup_df[var.variable][0]
                         report, _ = get_bias_metrics(subgroup_df, overall_metrics)
                         report['P (sens)'] = permutation_test(subgroup_df, pop_df, recall_score,
                                                               preds_column='preds_binary', n_digits=n_digits)
