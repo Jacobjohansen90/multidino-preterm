@@ -46,9 +46,11 @@ class TaskLoss(torch.nn.Module):
         func = loss_map[loss_cfg.func]
 
         if loss_cfg.func == 'bce':
-            self.register_buffer('initial_pos_weight', torch.tensor(loss_cfg.pos_weight, dtype=torch.float32))
+            pos_weight = loss_cfg.get('pos_weight', 1.0)
+            pos_multiplier = loss_cfg.get('pos_multiplier', 1.0)
+            self.register_buffer('initial_pos_weight', torch.tensor(pos_weight, dtype=torch.float32))
             self.loss_fn = func(reduction='none', pos_weight=self.initial_pos_weight.clone())
-            self.pos_weight_multiplier = loss_cfg.pos_multiplier
+            self.pos_weight_multiplier = pos_multiplier
         elif loss_cfg.func == 'l1_l2':
             l1_weight=loss_cfg.get('l1_weight', 1.0)
             l2_weight=loss_cfg.get('l2_weight', 1.0)
