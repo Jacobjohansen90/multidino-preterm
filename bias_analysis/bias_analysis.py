@@ -71,7 +71,10 @@ def bias_analysis(variable_df, dfs, model_path, bias_cfg, n_digits=3):
 
         for pred_file in pred_files:
             preds = pl.read_parquet(Path(model_path) / 'predictions' / pred_file['preds'])
-            
+            if 'preds_binary' not in preds.columns:   
+                cutoff = preds['cutoff']
+                preds = preds.with_columns((pl.col('preds') < cutoff).cast(pl.Int8).alias('preds_binary'),
+                                           (-pl.col('preds')).alias('preds_normalized'))
             df = preds.join(variable_df, how='left', on='CPR_CHILD')
             results = {}
             orders = {}
