@@ -273,12 +273,12 @@ def generate_histograms(variable_df, model_path, bias_cfg, CL_threshold=25):
     CL = pl.col(bias_cfg.CL)
 
     groups = [("All patients", pl.lit(True)),
-              ("Preterm", pl.col("label") == 1),
+              ("Preterm", pl.col("labels") == 1),
               (f"CL < {CL_threshold}", CL < CL_threshold),
               (f"Predicted positive, CL >= {CL_threshold}",
                (pl.col("preds_binary") == 1) & (CL >= CL_threshold)),
               (f"Preterm, CL >= {CL_threshold}, predicted negative",
-               (pl.col("label") == 1) & (CL >= CL_threshold) & (pl.col("preds_binary") == 0))]
+               (pl.col("labels") == 1) & (CL >= CL_threshold) & (pl.col("preds_binary") == 0))]
 
     for path in sorted((Path(model_path) / 'predictions/').iterdir()):
         if not path.name.endswith(".parquet"):
@@ -603,9 +603,9 @@ def get_subgroup_metrics(df, variables, CL=None, n_bootstrap=10000):
         if var is None:
             subgroup_df = df
         else:
-            subgroup_df = df.filter((pl.col("label") == 0) | (pl.col(var) == value))
+            subgroup_df = df.filter((pl.col("labels") == 0) | (pl.col(var) == value))
     
-        labels = subgroup_df["label"].to_numpy().astype(int)
+        labels = subgroup_df["labels"].to_numpy().astype(int)
         
         if CL is None:
             preds = subgroup_df["preds_normalized"].to_numpy()
