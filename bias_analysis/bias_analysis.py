@@ -24,6 +24,8 @@ def generate_insight(model_path, bias_cfg_path):
     #Setup
     bias_cfg = OmegaConf.load(bias_cfg_path)    
     
+    dfs = get_dfs(model_path)
+                      
     #Load test data
     files = sorted((Path(model_path) / "misc").glob("*.parquet"))
     test_dfs = [pl.read_parquet(file) for file in files]
@@ -42,26 +44,178 @@ def generate_insight(model_path, bias_cfg_path):
             min_val, max_val = var.range
             variables = var.variable if isinstance(var.variable, (list, ListConfig)) else [var.variable]
     
-            test_df = test_df.with_columns([
-                pl.when(pl.col(v).is_between(min_val, max_val))
-                .then(pl.col(v))
-                .otherwise(None)
-                .alias(v)
-                for v in variables
-            ])
+            test_df = test_df.with_columns([pl.when(pl.col(v).is_between(min_val, max_val))
+                                            .then(pl.col(v)).otherwise(None).alias(v)
+                                            for v in variables])
         
     
     #Run bias analysis
-    bias_analysis(test_df, model_path, bias_cfg, n_digits=3)
+    bias_analysis(test_df, dfs, model_path, bias_cfg, n_digits=3)
     
     #Run sub group analysis
-    subgroup_analysis(test_df, model_path, bias_cfg)
+    # subgroup_analysis(test_df, model_path, bias_cfg)
 
     #Generate histograms
-    generate_histograms(test_df, model_path, bias_cfg)
+    # generate_histograms(test_df, model_path, bias_cfg)
     
     #Copy images
-    sample_images(model_path)
+    # sample_images(model_path)
+
+
+def bias_analysis(variable_df, dfs, model_path, bias_cfg, n_digits=3):
+    significance_pairs = [("P (sens)", "Sensitivity"), ("P (spec)", "Specificity")]
+
+    for task, pred_files in dfs.items():
+        bias_wb = Workbook()
+        bias_wb.remove(bias_wb.active)
+
+        for pred_file in pred_files:
+            preds = pl.read_parquet(Path(model_path) / 'predictions' / pred_file['preds'])
+            
+            df = preds.join(variable_df, how='left', on='CPR_CHILD')
+            results = {}
+            orders = {}
+            
+            for var in tqdm(bias_cfg.bias_variables, desc=f"Bias analysis {task} {pred_file['cutoff']}"):
+                if isinstance(var.variable, (list, ListConfig)):
+                    cols = [c for c in var.variable if c in df.columns]
+                    var_col = var.variable[0]
+                    df = df.with_columns(pl.mean_horizontal([pl.col(c).cast(pl.Float64) for c in cols]).alias(var_col))
+                else:
+                    var_col = var.variable
+        
+                results[var.name] = {}
+        
+                for pop, pop_df in [("All Births", df), ("Non-treated", df.filter(~pl.col("treatment")))]:
+                    results[var.name][pop] = {}
+
+                    var_df = pop_df.filter(pl.col(var_col).is_not_null())        
+                    var_df = var_df.select(['CPR_CHILD', 'preds', 'preds_binary', 'preds_normalized',
+                                            'labels', 'threshold', var_col])
+        
+                    var_df, order = categorize_variable(var_df, var_col)
+                    orders[var.name] = ['Overall'] + order
+        
+                    report, overall_metrics = get_bias_metrics(var_df)
+                    results[var.name][pop]['Overall'] = report
+        
+                    for subgroup_df in var_df.partition_by(var_col, maintain_order=True):
+                        subgroup = subgroup_df[var_col][0]
+                        report, _ = get_bias_metrics(subgroup_df, overall_metrics)
+                        report['P (sens)'] = permutation_test(subgroup_df, pop_df, recall_score,
+                                                              preds_column='preds_binary', n_digits=n_digits)
+                        report['P (spec)'] = permutation_test(subgroup_df, pop_df, specificity,
+                                                              preds_column='preds_binary', n_digits=n_digits)
+                        results[var.name][pop][subgroup] = report
+        
+            sheet = f"GA {pred_file['cutoff']}" if pred_file['cutoff'] is not None else task
+            bias_wb = report_to_excel(bias_wb, results, orders, sheet, 'Category',
+                                      significance_pairs=significance_pairs)
+        
+        bias_wb.save(Path(model_path) / f"bias_analysis_{task}.xlsx")
+
+def categorize_variable(df, var):
+    if var.type == "interval":
+        categories = list(var.categories)
+
+        order = ([f"<{categories[0]}"]
+                 + [f"{lower}-{upper}" for lower, upper in zip(categories[:-1], categories[1:])]
+                 + [f"{categories[-1]}+"])
+
+        expr = pl.when(pl.col(var.variable) < categories[0])
+        expr = expr.then(pl.lit(order[0]))
+
+        for lower, upper, label in zip(categories[:-1], categories[1:], order[1:]):
+            expr = expr.when(pl.col(var.variable) < upper).then(pl.lit(label))
+
+        expr = expr.otherwise(pl.lit(order[-1]))
+
+        return df.with_columns(expr.alias(var.variable)), order
+    
+    elif var.type == "binary":
+        categories = list(var.categories)
+    
+        if len(categories) != 2:
+            raise ValueError(f"Binary variable '{var.variable}' must have exactly 2 categories")
+    
+        order = categories
+    
+        expr = (pl.when(pl.col(var.variable) == True)
+                .then(pl.lit(categories[0]))
+                .when(pl.col(var.variable) == False)
+                .then(pl.lit(categories[1]))
+                .otherwise(None))
+    
+        return df.with_columns(expr.alias(var.variable)), order
+    
+    elif var.type == 'centiles':
+        categories = list(var.categories)
+
+        order = ([f"0th-{categories[0]}th"] 
+                 + [f"{lower}th-{upper}th" for lower, upper in zip(categories[:-1], categories[1:])]
+                 + [f"{categories[-1]}th-100th"])
+       
+        percentile_values = df.select([pl.col(var.variable).quantile(p / 100).alias(f"p{p}") for p in categories]).row(0) 
+        expr = pl.when(pl.col(var.variable) < percentile_values[0]).then(pl.lit(order[0]))
+        
+        for value, label in zip(percentile_values[1:], order[1:]):
+            expr = expr.when(pl.col(var.variable) < value).then(pl.lit(label))
+
+        expr = expr.otherwise(pl.lit(order[-1]))
+
+        return df.with_columns(expr.alias(var.variable)), order
+    
+    elif var.type == "year_interval":
+        categories = list(var.categories)
+    
+        order = ([f"<{categories[0]}"]
+                 + [f"{lower}-{upper}" for lower, upper in zip(categories[:-1], categories[1:])]
+                 + [f"{categories[-1]}+"])
+    
+        year = pl.col(var.variable).dt.year()
+    
+        expr = pl.when(year < categories[0])
+        expr = expr.then(pl.lit(order[0]))
+    
+        for lower, upper, label in zip(categories[:-1], categories[1:], order[1:]):
+            expr = expr.when(year < upper).then(pl.lit(label))
+    
+        expr = expr.otherwise(pl.lit(order[-1]))
+        
+        return df.with_columns(expr.alias(var.variable)), order
+    
+    elif var.type == "frequency_threshold":
+        counts = df.group_by(var.variable).len(name="count")
+    
+        total = counts["count"].sum()
+    
+        categories = (counts.filter(pl.col("count") / total * 100 >= var.cutoff_percent)
+                      .sort("count", descending=True).head(var.max_categories)[var.variable].to_list())
+    
+        order = [str(category) for category in categories] + ["Other"]
+    
+        expr = (pl.when(pl.col(var.variable).is_in(categories))
+                .then(pl.col(var.variable).cast(pl.String))
+                .otherwise(pl.lit("Other")))
+
+        return df.with_columns(expr.alias(var.variable)), order
+
+    else:
+        raise Exception(f"Type {var.type} not implemented")
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 def sample_images(model_path, n_children=50):
     pred_path = Path(model_path) / "predictions" / "validation"
@@ -268,54 +422,7 @@ def generate_histograms(variable_df, model_path, bias_cfg, CL_threshold=25):
                     plt.close(fig)
                     
                     
-def bias_analysis(variable_df, model_path, bias_cfg, n_digits=3):    
-    bias_wb = Workbook()
-    bias_wb.remove(bias_wb.active)
-    
-    significance_pairs = [("P (sens)", "Sensitivity"), ("P (spec)", "Specificity")]
-    
-    for path in sorted((Path(model_path) / 'predictions/').iterdir()):
-        if path.name.endswith(".parquet"):
-            GA = path.stem.split("_")[-1]
-            predictions = pl.read_parquet(path)
-            
-            df = predictions.join(variable_df, how='left', on='CPR_CHILD')
-            results = {}
-            orders = {}
-            for var in tqdm(bias_cfg.bias_variables, desc="Running Bias Analysis"):
-                if isinstance(var.variable, (list, ListConfig)):
-                    df = df.with_columns(pl.coalesce([pl.col(var.variable[0]), pl.col(var.variable[1])])
-                                         .alias(var.variable[0]))
-                    var.variable = var.variable[0]
 
-                results[var.name] = {}
-                
-                for pop, pop_df in [("All Births", df), ("Non-treated", df.filter(~pl.col("treatment")))]:
-                                        
-                    results[var.name][pop] = {}
-                    
-                    var_df = pop_df.select(['CPR_CHILD', 'preds', 'preds_binary', 'preds_normalized',
-                                            'label', 'threshold', var.variable])
-                    var_df = var_df.filter(pl.col(var.variable).is_not_null())
-
-                    var_df, order = categorize_variable(var_df, var)
-                    orders[var.name] = ['Overall'] + order
-
-                    report, overall_metrics = get_bias_metrics(var_df)     
-
-                    results[var.name][pop]['Overall'] = report
-                    
-                    for subgroup_df in var_df.partition_by(var.variable, maintain_order=True):
-                        subgroup = subgroup_df[var.variable][0]
-                        report, _ = get_bias_metrics(subgroup_df, overall_metrics)
-                        p_sens = permutation_test(subgroup_df, pop_df, recall_score, preds_column='preds_binary', n_digits=n_digits)
-                        p_spec = permutation_test(subgroup_df, pop_df, specificity, preds_column='preds_binary', n_digits=n_digits)
-                        report['P (sens)'] = p_sens
-                        report['P (spec)'] = p_spec
-                        results[var.name][pop][subgroup] = report
-
-            bias_wb = report_to_excel(bias_wb, results, orders, f"GA {GA}", 'Category', significance_pairs=significance_pairs)
-    bias_wb.save(Path(model_path) / "bias_analysis.xlsx")    
 
 def get_bias_metrics(df, overall_metrics=None):
     n = df.height
@@ -331,14 +438,14 @@ def get_bias_metrics(df, overall_metrics=None):
 
 
     report = {'N': f"{n}",
-               'Preterm': f"{n_preterm}",
-               'AUC': f"{AUC:.3f}",
-               'Sensitivity': f"{100*sens:.1f}%",
-               'Missed / 100k': '-',
-               'P (sens)': '-',
-               'Specificity': f"{100*spec:.1f}%",
-               'Extra FP / 100k': '-',
-               'P (spec)': '-'}
+              'Preterm': f"{n_preterm}",
+              'AUC': f"{AUC:.3f}",
+              'Sensitivity': f"{100*sens:.1f}%",
+              'Missed / 100k': '-',
+              'P (sens)': '-',
+              'Specificity': f"{100*spec:.1f}%",
+              'Extra FP / 100k': '-',
+              'P (spec)': '-'}
 
     if overall_metrics is None:
     
@@ -782,4 +889,25 @@ def report_to_excel(wb, results, orders, title, subgroup_name,
         ws.column_dimensions[column_letter].width = max_length + 2
 
     return wb
-    
+   
+
+def get_dfs(model_path):
+    dfs = {}
+    model_cfg = OmegaConf.load(Path(model_path) / 'conf.yaml')
+    for task, task_cfgs in model_cfg.tasks.items():
+        dfs[task] = []
+        for task_cfg in task_cfgs:
+            if task_cfg.get('compute_metrics', False):
+                name = f"prediction_{task}_{task_cfg.variable}"
+                cutoffs = task_cfg.get('cutoffs')
+                if cutoffs:
+                    for cutoff in cutoffs:
+                        temp_df = {'preds': f"{name}_{cutoff}.parquet",
+                                   'cutoff': cutoff}
+                        dfs[task].append(temp_df)
+                else:
+                    temp_df = {'preds': f"{name}.parquet",
+                               'cutoff': None}
+                    dfs[task].append(temp_df)
+    dfs = {task: entries for task, entries in dfs.items() if entries}
+    return dfs

@@ -272,14 +272,18 @@ class Metrics():
 
 
     def log_fold(self):
-        for task, var, _, task_type in self.keys:
+        for task, var, cutoff, task_type in self.keys:
             df = pl.concat(self.dfs[task][var])
 
             if task_type == 'classification':
                 df = df.with_columns((pl.col("preds") >= pl.col("threshold")).cast(pl.Int32).alias("preds_binary"),
                                      (pl.col("preds") + 0.5 - pl.col("threshold")).clip(0, 1).alias("preds_normalized"))
-            
+            if task_type == 'regression':
+                df = df.with_columns((pl.col('preds') < cutoff).cast(pl.Int8).alias('preds_binary'),
+                                     (-pl.col('preds')).alias('preds_normalized'))
+
             self.test_preds[task][var].append(df)
+
             pl.concat(self.test_preds[task][var]).write_parquet(self.pred_path / f"prediction_{task}_{var}.parquet")      
                     
         self.reset()
@@ -341,15 +345,6 @@ class Metrics():
             test_metrics = {}
             #Get test metrics
             for pop, pop_df in [('All Births', df), ('Non-treated', df.filter(~pl.col('treatment')))]:
-                if task_type == 'regression':
-                    pop_df = pop_df.with_columns((pl.col('preds') < cutoff).cast(pl.Int8).alias('preds_binary'),
-                                                 (-pl.col('preds')).alias('preds_normalized'))
-                    
-                else:
-                    pop_df = pop_df.with_columns((pl.col('preds') - pl.col('threshold') + 0.5).clip(0, 1).alias('preds_normalized'),
-                                                 (pl.col('preds') >= pl.col('threshold')).cast(pl.Int8).alias('preds_binary'))
-                
-                
                 test_metrics[pop] = {metric: {} for metric in self.metric_fns[task][var]}
                 for name, metric in self.metric_fns[task][var].items():
                     res, ci_lower, ci_upper = self.calculate_metric(pop_df, name, metric, cutoff, calculate_CI=True)
