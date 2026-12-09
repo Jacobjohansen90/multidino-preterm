@@ -412,6 +412,14 @@ class DataSplits:
 
         self.train_df = train_df.with_columns(pl.lit(-1, dtype=pl.Int64).alias("fold"))
         
+        test_df = pl.read_parquet(cfg.data.test_path).filter(pl.col("birthday") >= pl.date(2018, 1, 1))
+
+        if cfg.data.train_path is not None:
+            train_df = pl.read_parquet(cfg.data.train_path).filter(pl.col("birthday") >= pl.date(2018, 1, 1))
+
+        else:
+            train_df = pl.DataFrame(schema=test_df.schema)
+        
         # Group GA cutoffs
         groups = test_df.group_by(self.split_column).agg(pl.col("GA").min().alias("GA"))
 
