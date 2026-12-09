@@ -55,7 +55,7 @@ class TaskLoss(torch.nn.Module):
             self.loss_fn = func(reduction='none', l1_weight=l1_weight, l2_weight=l2_weight)
         elif loss_cfg.func == 'huber':
             delta = loss_cfg.get('delta', 1.0)
-            self.loss_fn = func(delta=delta)
+            self.loss_fn = func(reduction='none', delta=delta)
         else:
             self.loss_fn = func(reduction='none')
         
@@ -70,7 +70,6 @@ class TaskLoss(torch.nn.Module):
 
             else:
                 loss = self.loss_fn(logits, labels.float())
-                
                 return loss[mask].sum()*self.weight, mask
 
         else:
