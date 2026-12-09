@@ -239,10 +239,10 @@ def sample_images(model_path, n_children=50):
 
             
         #Sample children from each category
-        tp = pred_df.filter((pl.col("label") == True) & (pl.col("preds_binary") == True)).sample(n=n_children)["CPR_CHILD"]
-        fn = pred_df.filter((pl.col("label") == True) & (pl.col("preds_binary") == False)).sample(n=n_children)["CPR_CHILD"]
-        fp = pred_df.filter((pl.col("label") == False) & (pl.col("preds_binary") == True)).sample(n=n_children)["CPR_CHILD"]
-        tn = pred_df.filter((pl.col("label") == False) & (pl.col("preds_binary") == False)).sample(n=n_children)["CPR_CHILD"]
+        tp = pred_df.filter((pl.col("labels") == True) & (pl.col("preds_binary") == True)).sample(n=n_children)["CPR_CHILD"]
+        fn = pred_df.filter((pl.col("labels") == True) & (pl.col("preds_binary") == False)).sample(n=n_children)["CPR_CHILD"]
+        fp = pred_df.filter((pl.col("labels") == False) & (pl.col("preds_binary") == True)).sample(n=n_children)["CPR_CHILD"]
+        tn = pred_df.filter((pl.col("labels") == False) & (pl.col("preds_binary") == False)).sample(n=n_children)["CPR_CHILD"]
             
         #Get 
         for df, name in [(tp, "TP"), (fn, "FN"), (fp, "FP"), (tn, "TN")]:
@@ -430,7 +430,7 @@ def get_bias_metrics(df, overall_metrics=None):
     n = df.height
     n_preterm = df['label'].sum()
     
-    labels = df['label'].to_numpy()
+    labels = df['labels'].to_numpy()
     preds = df['preds_normalized'].to_numpy()
     preds_binary = df['preds_binary'].to_numpy()
     
