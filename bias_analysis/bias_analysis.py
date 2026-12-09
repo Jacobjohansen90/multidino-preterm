@@ -95,7 +95,7 @@ def bias_analysis(variable_df, dfs, model_path, bias_cfg, n_digits=3):
                     var_df = var_df.select(['CPR_CHILD', 'preds', 'preds_binary', 'preds_normalized',
                                             'labels', 'threshold', var.variable])
         
-                    var_df, order = categorize_variable(var_df, var.variable)
+                    var_df, order = categorize_variable(var_df, var)
                     orders[var.name] = ['Overall'] + order
         
                     report, overall_metrics = get_bias_metrics(var_df)
