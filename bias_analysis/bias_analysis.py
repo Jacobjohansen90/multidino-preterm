@@ -19,6 +19,8 @@ import matplotlib.pyplot as plt
 from scipy.stats import gaussian_kde
 import re
 import shutil
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 
 def generate_insight(model_path, bias_cfg_path):
     #Setup
@@ -62,7 +64,7 @@ def generate_insight(model_path, bias_cfg_path):
     # sample_images(model_path)
 
 
-def bias_analysis(variable_df, dfs, model_path, bias_cfg, n_digits=3):
+def bias_analysis(variable_df, dfs, model_path, bias_cfg, n_digits=3, n_workers=16):
     significance_pairs = [("P (sens)", "Sensitivity"), ("P (spec)", "Specificity")]
 
     for task, pred_files in dfs.items():
@@ -80,42 +82,52 @@ def bias_analysis(variable_df, dfs, model_path, bias_cfg, n_digits=3):
             results = {}
             orders = {}
             
-            for var in tqdm(bias_cfg.bias_variables, desc=f"Bias analysis {task} {pred_file['cutoff']}"):
-                if isinstance(var.variable, (list, ListConfig)):
-                    cols = [c for c in var.variable if c in df.columns]
-                    var.variable = var.variable[0]
-                    df = df.with_columns(pl.mean_horizontal([pl.col(c).cast(pl.Float64) for c in cols]).alias(var.variable))
-
-        
-                results[var.name] = {}
-        
-                for pop, pop_df in [("All Births", df), ("Non-treated", df.filter(~pl.col("treatment")))]:
-                    results[var.name][pop] = {}
-
-                    var_df = pop_df.filter(pl.col(var.variable).is_not_null())        
-                    var_df = var_df.select(['CPR_CHILD', 'preds', 'preds_binary', 'preds_normalized',
-                                            'labels_binary', 'threshold', var.variable])
-        
-                    var_df, order = categorize_variable(var_df, var)
-                    orders[var.name] = ['Overall'] + order
-        
-                    report, overall_metrics = get_bias_metrics(var_df)
-                    results[var.name][pop]['Overall'] = report
-        
-                    for subgroup_df in var_df.partition_by(var.variable, maintain_order=True):
-                        subgroup = subgroup_df[var.variable][0]
-                        report, _ = get_bias_metrics(subgroup_df, overall_metrics)
-                        report['P (sens)'] = permutation_test(subgroup_df, pop_df, recall_score,
-                                                              preds_column='preds_binary', n_digits=n_digits)
-                        report['P (spec)'] = permutation_test(subgroup_df, pop_df, specificity,
-                                                              preds_column='preds_binary', n_digits=n_digits)
-                        results[var.name][pop][subgroup] = report
+            with ProcessPoolExecutor(max_workers=n_workers) as ex:
+                outputs = list(tqdm(ex.map(partial(bias_analysis_var, df=df, n_digits=n_digits), bias_cfg.bias_variables), 
+                                    total=len(bias_cfg.bias_variables),
+                                    desc=f"Bias analysis {task} {pred_file['cutoff']}"))
+            
+            results, orders = {}, {}
+            for name, res, order in outputs:
+                results[name] = res
+                orders[name] = order
         
             sheet = f"GA {pred_file['cutoff']}" if pred_file['cutoff'] is not None else task
             bias_wb = report_to_excel(bias_wb, results, orders, sheet, 'Category',
                                       significance_pairs=significance_pairs)
         
         bias_wb.save(Path(model_path) / f"bias_analysis_{task}.xlsx")
+
+def bias_analysis_var(var, df, n_digits):
+    if isinstance(var.variable, (list, ListConfig)):
+        cols = [c for c in var.variable if c in df.columns]
+        var.variable = var.variable[0]
+        df = df.with_columns(pl.mean_horizontal([pl.col(c).cast(pl.Float64) for c in cols]).alias(var.variable))
+
+    res = {}
+    for pop, pop_df in [("All Births", df), ("Non-treated", df.filter(~pl.col("treatment")))]:
+        res[pop] = {}
+
+        var_df = pop_df.filter(pl.col(var.variable).is_not_null())
+        var_df = var_df.select(['CPR_CHILD', 'preds', 'preds_binary', 'preds_normalized',
+                                'labels_binary', 'threshold', var.variable])
+
+        var_df, order = categorize_variable(var_df, var)
+
+        report, overall_metrics = get_bias_metrics(var_df)
+        res[pop]['Overall'] = report
+
+        for subgroup_df in var_df.partition_by(var.variable, maintain_order=True):
+            subgroup = subgroup_df[var.variable][0]
+            report, _ = get_bias_metrics(subgroup_df, overall_metrics)
+            report['P (sens)'] = permutation_test(subgroup_df, pop_df, recall_score,
+                                                  preds_column='preds_binary', n_digits=n_digits)
+            report['P (spec)'] = permutation_test(subgroup_df, pop_df, specificity,
+                                                  preds_column='preds_binary', n_digits=n_digits)
+            res[pop][subgroup] = report
+
+    return var.name, res, ['Overall'] + order
+
 
 def categorize_variable(df, var):
     if var.type == "interval":
