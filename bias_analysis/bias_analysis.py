@@ -429,9 +429,9 @@ def generate_histograms(variable_df, model_path, bias_cfg, CL_threshold=25):
 
 def get_bias_metrics(df, overall_metrics=None):
     n = df.height
-    n_preterm = df['label_binary'].sum()
+    n_preterm = df['labels_binary'].sum()
     
-    labels = df['label_binary'].to_numpy()
+    labels = df['labels_binary'].to_numpy()
     preds = df['preds_normalized'].to_numpy()
     preds_binary = df['preds_binary'].to_numpy()
     
@@ -523,11 +523,11 @@ def specificity(y_true, y_pred):
 def permutation_test(subgroup_df, pop_df, metric, preds_column='preds', n_permutations=10000, n_digits=3):
     rng = np.random.default_rng()
     
-    overall_labels = pop_df['label_binary'].to_numpy()
+    overall_labels = pop_df['labels_binary'].to_numpy()
     overall_preds = pop_df[preds_column].to_numpy()
     
     overall_metric = metric(overall_labels, overall_preds)
-    subgroup_metric = metric(subgroup_df['label_binary'], subgroup_df[preds_column])
+    subgroup_metric = metric(subgroup_df['labels_binary'], subgroup_df[preds_column])
     n_subgroup = subgroup_df.height
     
     observed_diff = overall_metric - subgroup_metric
