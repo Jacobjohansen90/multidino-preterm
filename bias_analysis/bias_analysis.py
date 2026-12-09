@@ -82,10 +82,13 @@ def bias_analysis(variable_df, dfs, model_path, bias_cfg, n_digits=3, n_workers=
             results = {}
             orders = {}
             
-            with ProcessPoolExecutor(max_workers=n_workers) as ex:
-                outputs = list(tqdm(ex.map(partial(bias_analysis_var, df=df, n_digits=n_digits), bias_cfg.bias_variables), 
-                                    total=len(bias_cfg.bias_variables),
-                                    desc=f"Bias analysis {task} {pred_file['cutoff']}"))
+            outputs = [bias_analysis_var(var, df, n_digits)
+                       for var in tqdm(bias_cfg.bias_variables, desc=f"Bias analysis {task}")]
+            
+            # with ProcessPoolExecutor(max_workers=n_workers) as ex:
+            #     outputs = list(tqdm(ex.map(partial(bias_analysis_var, df=df, n_digits=n_digits), bias_cfg.bias_variables), 
+            #                         total=len(bias_cfg.bias_variables),
+            #                         desc=f"Bias analysis {task} {pred_file['cutoff']}"))
             
             results, orders = {}, {}
             for name, res, order in outputs:

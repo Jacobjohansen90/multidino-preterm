@@ -401,7 +401,7 @@ class DataSplits:
             raise Exception(f"{self.folds} folds set, must be atleast 2")        
 
         if self.folds == 2:
-            print('Warining: Only 2 folds selected, one fold will be used for validation and one for testing')
+            print('Warning: Only 2 folds selected, one fold will be used for validation and one for testing')
         
         test_df = pl.read_parquet(cfg.data.test_path)
 
