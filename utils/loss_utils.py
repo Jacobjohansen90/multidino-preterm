@@ -24,7 +24,7 @@ class L1L2Loss(torch.nn.Module):
 class TaskLoss(torch.nn.Module):
     def __init__(self, loss_cfg, weight, weight_multiplier, metric_type, 
                  cutoff=None, label_smoothing=None, label_smoothing_window=None, 
-                 distance_weight=None, distance_window=None):
+                 distance_weight=None, distance_window=None, censoring=None):
         super().__init__()
         self.original_weight = weight
         self.weight = weight
@@ -36,6 +36,7 @@ class TaskLoss(torch.nn.Module):
         self.d_window = distance_window
         self.cutoff = cutoff
         self.metric_type = metric_type
+        self.censoring = censoring
 
         loss_map = {'bce': torch.nn.BCEWithLogitsLoss,
                     'l1': torch.nn.L1Loss,
@@ -67,12 +68,18 @@ class TaskLoss(torch.nn.Module):
             if mask.dtype != torch.bool:
                 mask = (mask > 0) & (logits < mask)
             
-            if not mask.any():
-                return logits.sum()*0, mask
+            if self.censoring is not None:
+                temp_mask = mask & ~((logits <= self.censoring[0]) & (labels <= self.censoring[0])) 
+                temp_mask = temp_mask & ~((logits >= self.censoring[1]) & (labels >= self.censoring[1]))
+            else:
+                temp_mask = mask
+
+            if not temp_mask.any():
+                return logits.sum()*0, temp_mask
 
             else:
                 loss = self.loss_fn(logits, labels.float())
-                return loss[mask].sum()*self.weight, mask
+                return loss[temp_mask].sum()*self.weight, mask
 
         else:
             if not mask.any():
@@ -151,7 +158,7 @@ class ModelLoss(torch.nn.Module):
                 label_smoothing_values = self.expand(task_cfg, 'label_smoothing_value', n)
                 label_smoothing_windows = self.expand(task_cfg,'label_smoothing_window', n)   
                 cutoffs = self.expand(task_cfg, 'cutoffs', n)
-    
+                censoring = task_cfg.get('censoring')
                                                     
                 for i in range(n):
                     var = task_cfg.variable
@@ -163,7 +170,8 @@ class ModelLoss(torch.nn.Module):
                                                              cutoffs[i], label_smoothing=label_smoothing_values[i],
                                                              label_smoothing_window=label_smoothing_windows[i],
                                                              distance_weight=distance_weights[i],
-                                                             distance_window=distance_windows[i])
+                                                             distance_window=distance_windows[i],
+                                                             censoring=censoring)
 
 
     def expand(self, cfg, var, n):

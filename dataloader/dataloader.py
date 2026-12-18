@@ -47,7 +47,8 @@ class PreTermDataset(Dataset):
             df = df.filter(~pl.col(var))
         
         self.df = df.with_columns(pl.when(condition).then(100).otherwise(pl.col('GA')//7).alias('GA_valid'),
-                                  (pl.col('GA') // 7).alias('GA_weeks'))
+                                  (pl.col('GA') / 7).alias('GA_weeks'),
+                                  (pl.col('GA') // 7).alias('GA_weeks_integer'))
         
                             
         self.groups = (self.df.with_row_index("img_idx").group_by(ID, maintain_order=True).agg(pl.col("img_idx")))

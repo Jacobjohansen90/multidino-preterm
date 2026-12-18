@@ -18,6 +18,7 @@ class Metrics():
     def __init__(self, cfg, save_path, n_bootstrap=10000):
         self.epoch = 0
         self.fold = 0
+        self.censor_value = 37
         self.n_bootstrap = n_bootstrap
         self.save_path = Path(save_path)
         
@@ -280,7 +281,9 @@ class Metrics():
                                      (pl.col("preds") + 0.5 - pl.col("threshold")).clip(0, 1).alias("preds_normalized"))
             if task_type == 'regression':
                 df = df.with_columns((pl.col('preds') < cutoff).cast(pl.Int8).alias('preds_binary'),
-                                     (-pl.col('preds')).alias('preds_normalized'))
+                                     (-pl.col('preds')).alias('preds_normalized'),
+                                     pl.when((pl.col('labels') >= self.censor_value) & (pl.col('preds') >= self.censor_value))
+                                     .then(pl.col('labels')).otherwise(pl.col('preds')).alias('preds_censored'))
 
             self.test_preds[task][var].append(df)
 
@@ -320,7 +323,9 @@ class Metrics():
             for pop, pop_df in [('All Births', df), ('Non-treated', df.filter(~pl.col('treatment')))]:
                 if task_type == 'regression':
                     pop_df = pop_df.with_columns((pl.col('preds') < cutoff).cast(pl.Int8).alias('preds_binary'),
-                                                 (-pl.col('preds')).alias('preds_normalized'))
+                                                 (-pl.col('preds')).alias('preds_normalized'),
+                                                 pl.when((pl.col('labels') >= self.censor_value) & (pl.col('preds') >= self.censor_value))
+                                                 .then(pl.col('labels')).otherwise(pl.col('preds')).alias('preds_censored'))
                     
                 else:
                     pop_df = pop_df.with_columns((pl.col('preds') - pl.col('threshold') + 0.5).clip(0, 1).alias('preds_normalized'),
@@ -388,6 +393,8 @@ class Metrics():
         elif name in ['Sensitivity', 'Specificity']:
             preds = df['preds_binary']
             labels = labels < cutoff
+        elif name in ['Censored-MSE']:
+            preds = df['preds_censored']
         else:
             preds = df['preds']
         
@@ -477,6 +484,8 @@ class Metrics():
             
         elif task_type == 'regression':
             metrics = {'MSE': tmr.MeanSquaredError(),
+                       'Censored-MSE': tmr.MeanSquaredError(),
+                       'SensAtSpec': tmc.SensitivityAtSpecificity(min_specificity=0.85, task='binary'),
                        'Sensitivity': tmc.Recall(task='binary', threshold=t),
                        'Specificity': tmc.Specificity(task='binary', threshold=t),
                        'AUC': tmc.AUROC(task='binary')}

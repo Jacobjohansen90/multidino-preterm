@@ -2,8 +2,8 @@ info:
   name: baseline 
 
 data:
-  train_path: /projects/users/data/UCPH/DeepFetal/projects/preterm/Data/dataset_v7/train.parquet
-  test_path: /projects/users/data/UCPH/DeepFetal/projects/preterm/Data/dataset_v7/test.parquet
+  train_path: /projects/users/data/UCPH/DeepFetal/projects/preterm/Data/dataset_v1/train.parquet
+  test_path: /projects/users/data/UCPH/DeepFetal/projects/preterm/Data/dataset_v1/test.parquet
   batch_size: 128
   folds: 5
   workers: 32
@@ -18,20 +18,21 @@ tasks:
   preterm:
     - variable: GA_weeks
       compute_metrics: True
-      metric_type: classification
-      tracking_metric: SensAtSpec
+      metric_type: regression
+      tracking_metric: AUC
       conditional: [[multi_birth, False]]
-      cutoffs: [34,37]
+      cutoffs: [28,32,34,37]
+      clip: [20,40]
+      censoring: [0,37]
       weights: 1 #List same length as cutoffs or int applied to all cutoffs
       weights_multiplier: 1 #List same length as cutoffs or int applied to all cutoffs
-      distance_weight: 0.5
+      distance_weight: 0
       distance_window: 5 #Abs length from variable before max distance weight is applied.
-      label_smoothing_value: 1 #0 = No label smoothing
+      label_smoothing_value: 0 #0 = No label smoothing
       label_smoothing_window: 1 #Window around variable where label_smoothing is applied.
       loss:
-        func: bce
-        pos_weight: 1
-        pos_multiplier: 1
+        func: l1_l2
+        l2_weight: 0.25
   
   aux_tasks:
     - variable: GA_weeks
