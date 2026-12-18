@@ -178,7 +178,7 @@ class Metrics():
      
                 for name, metric in self.metric_fns[task][var].items():
                     if task_type == 'regression':
-                        if name == 'AUC':
+                        if name == ('AUC', 'SensAtSpec'):
                             temp_preds = -preds
                             temp_labels = (labels < cutoff).int()
                         elif name in ('Sensitivity', 'Specificity'):

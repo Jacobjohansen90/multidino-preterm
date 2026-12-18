@@ -6,6 +6,11 @@ Created on Wed Mar  4 09:41:00 2026
 @author: jacob
 """
 #%%Imports
+import warnings
+warnings.filterwarnings("ignore", message="The image is already gray.")
+warnings.filterwarnings("ignore", category=UserWarning, module="torchmetrics")
+warnings.filterwarnings("ignore", message=".*xFormers.*")
+
 from omegaconf import OmegaConf
 import torch
 from tqdm import tqdm
@@ -16,13 +21,8 @@ from utils.optim_loader import get_optimizer, get_cosine_schedule_with_warmup
 from utils.loss_utils import ModelLoss
 from utils.metrics import Metrics
 from utils.utils import setup
-import warnings
 
 #%%Fixes
-warnings.filterwarnings("ignore", message="The image is already gray.")
-warnings.filterwarnings("ignore", category=UserWarning, module="torchmetrics")
-warnings.filterwarnings("ignore", message=".*xFormers.*")
-
 torch.multiprocessing.set_sharing_strategy('file_system')
 torch.set_float32_matmul_precision("high") 
 
