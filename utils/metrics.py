@@ -177,6 +177,7 @@ class Metrics():
                 labels = torch.tensor(df['labels'].to_numpy(), dtype=torch.float32)
      
                 for name, metric in self.metric_fns[task][var].items():
+                    print(name)
                     if task_type == 'regression':
                         if name == ('AUC', 'SensAtSpec'):
                             temp_preds = -preds
